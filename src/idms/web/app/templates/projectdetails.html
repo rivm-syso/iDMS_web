@@ -237,13 +237,16 @@ function update_process(sourceElem, destElem) {
       {{
         metadata_widget.render_metadata_editor(
           id="comp_project_metadata_"+projectdetails.name,
-          prefix=metadata_prefix,
           project_name=projectdetails.name,
           collection=projectdetails.default_collection,
-          meta_default_values_collection='',
+          default_values_collection='',
           edit_allowed=project_permissions.managers,
-          schemata_data_url=url_for('metaedit.schemata_for_project', collection=projectdetails.default_collection, project_name=projectdetails.name),
-          attribute_type=attribute_type_project
+          proceed_to_upload_allowed=False,
+          schemata_and_namespaces_data_url=url_for('metaedit.generate_display_schemata_and_namespaces', 
+                                                    collection=projectdetails.default_collection, 
+                                                    project_name=projectdetails.name,
+                                                    intended_use='PROJECT',
+                                                    show_independent_namespaces=false)
           )
       }}
     </div>
@@ -254,13 +257,16 @@ function update_process(sourceElem, destElem) {
       {{
         metadata_widget.render_metadata_editor(
             id="comp_default_dataset_metadata_"+projectdetails.name,
-            prefix=upload_default_prefix,
             project_name=projectdetails.name,
             collection=projectdetails.default_collection,
-            meta_default_values_collection=projectdetails.default_collection,
+            default_values_collection=projectdetails.default_collection,
             edit_allowed=project_permissions.managers,
-            schemata_data_url=url_for('metaedit.schemata_for_dataset_default', collection=projectdetails.default_collection, project_name=projectdetails.name),
-            attribute_type=attribute_type_dataset_default
+            proceed_to_upload_allowed=False,
+            schemata_and_namespaces_data_url=url_for('metaedit.generate_display_schemata_and_namespaces', 
+                                                      collection=projectdetails.default_collection, 
+                                                      project_name=projectdetails.name,
+                                                      intended_use='DATASET_DEFAULTS',
+                                                      show_independent_namespaces=false)
           )
         }}
     </div>

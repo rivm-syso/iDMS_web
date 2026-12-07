@@ -187,3 +187,24 @@ select.form-select {
     opacity: 1;
     cursor: pointer;
 }
+
+/* Bootstrap table row colors */
+tr.highlight > td {
+    background-color: #4e9cf0 !important;
+}
+tr.contains_complete_data > td {
+    background-color: #a4f8bd;
+}
+tr.contains_incomplete_data > td {
+    background-color: #f18f8f;
+}
+
+/* Jsontree prevent click highlighting */
+#json-tree-1 .highlight-selected {
+    background-color: transparent !important;
+    color: inherit !important;
+    outline: none !important;
+    box-shadow: none !important;
+    padding: 1;
+    border-radius: 0;
+}

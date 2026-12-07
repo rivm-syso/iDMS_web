@@ -9,6 +9,7 @@ Created on Mon Nov 18 10:54:56 2019
 import logging
 import os
 import time
+from dataclasses import asdict
 from datetime import datetime
 from functools import cached_property
 from flask import Blueprint, render_template, redirect, request, url_for, jsonify, flash, current_app, render_template_string
@@ -35,7 +36,10 @@ from idms.web.app.config.collbrowser import (
 )
 from idms.web.app.utils.auth import auth_endpoint
 from idms.web.app.action_manager import action_manager
-from idms.web.app.metaedit import get_collection_metadata_structured
+from idms.common.irods.irods_structured_metadata import (
+    get_all_metadata_as_json,
+    get_all_namespaces
+)
 from .utils.projectdb_api import rest_call
 from .utils.database import search_db
 from idms.common.constants.attribute_names import (
@@ -51,7 +55,6 @@ from idms.common.constants.attribute_names import (
     ATTR_DATAOBJECTID,
     ATTR_DATASETID,
     ATTR_DATASET_LEVEL,
-    ATTR_METADATA_PREFIX,
     ATTR_PIPELINE_INPUT_COLLECTION_ID,
     ATTR_PROJECTID,
     ATTR_REFDATA_DATASET,
@@ -167,43 +170,114 @@ def format_schema_name(schema):
     Returns:
         str: friendly name
         
-        '/rivmZone/system/schemata/rivm.json' -> 'rivm'
+        '/rivmZone/system/schemata/schema_name.json' -> 'schema_name'
     """
     return schema.split('/')[-1].split('.')[0]
 
+
+def insert_into_tree(tree: dict, path_list: list, value) -> dict:
+    """_summary_
+
+    Args:
+        tree (dict): _description_
+        path_list (list): _description_
+        value (_type_): _description_
+
+    Returns:
+        dict: _description_
+    """
+    current = tree
+    # Traverse all elements except the last one
+    for key in path_list[:-1]:
+        # If the key doesn't exist yet, initialize it as an empty dictionary
+        if key not in current or not isinstance(current[key], dict):
+            current[key] = {}
+        current = current[key]
+    
+    # Assign the value to the final key in the path
+    current[path_list[-1]] = value
+    return tree
+
+
+def structure_unstructured_avus(avu_fields: list, delimiter: str) -> dict:
+    """Unstructured metadata has attributes split by a delimiter
+
+    Args:
+        avu_fields (list): list of unstructured avu metadata
+        delimiter (str) delimiter that separates parts of the attribute 
+    Returns:
+        dict: structured dictionary, attributes split by delimiter
+    """
+    result = {}
+    for avu_data_field in avu_fields:
+        a = avu_data_field.name
+        v = wrap_datafield(avu_data_field) 
+        #u = avu_data_field.unit
+        nss = a.split(delimiter)   #[sys, runsheet, type]
+        insert_into_tree(result, nss, v)
+    return result
+
 @bp.route('_meta')
 def coll_meta():
+    """Returns a rendered table of all the metadata on a collection
+        This will be a mix of namespaces and unstructured metadata
+        And we will filter out system specific data...
+        Namespace information is displayed separately, under the '_namespace_details'
+        TODO: should the namespace information (name, uri, ..) by sys:: prefixed?
+    """
     path = request.args.get('path', '/', type=str)
     selected_object = request.args.get('selected_object', '', type=str)
     tabname = current_user.settings.get('metatab', 'collmeta-tab')
-                              
-# Query for collection metadata
-    coll_avu = []
-    query = cached_iqry.qcollmeta(path)
-    for coll_metadata in query:
-        name = coll_metadata[CollectionMeta.name]
-        value = coll_metadata[CollectionMeta.value]
-        units = coll_metadata[CollectionMeta.units]
-        if current_user.settings.get('sysmeta', 'true') == "true" or not name.startswith('sys::'):
-            coll_avu.append(AVU2data(name, value, units))
 
     # Allow metadata editing only for DATASETS in <zone>/projects, if you are MANAGER of the project
     dataset_id = cached_iqry.qcollmetaval(path, ATTR_DATASETID, '')
     project = cached_iqry.qcollmetaval(path, ATTR_PROJECTID, '')
     # exclude the root project path and check for /<project>/ in path
-    # TODO make it look ate the configured path to store projects
+    # TODO make it look at the configured path to store projects
     subfolder = ('/' + project + '/') in path
 
     if project and dataset_id and subfolder:
-        project_permissions=projects.project_permissions(project)
-        edit_allowed=project_permissions['managers']
+        project_permissions = projects.project_permissions(project)
+        edit_allowed = project_permissions['managers']
     else:
         edit_allowed = False
 
-    json_data = get_collection_metadata_structured(path, ATTR_METADATA_PREFIX)
-    json_data_display = { format_schema_name(schema): metadata for schema, metadata in json_data.items()}
-    
-    json_data_display['metadata'] = { item.name: wrap_datafield(item) for item in coll_avu if not item.name.startswith(ATTR_METADATA_PREFIX) }
+    with irods_manager.session(current_user) as irods_session:
+        namespaces = get_all_namespaces(irods_session, path)
+        structured, unstructured = get_all_metadata_as_json(irods_session, path)
+
+        # Check if user activated displaying of sys:: metadata
+        filtered_unstructured = unstructured
+        if current_user.settings.get('sysmeta', 'true') == "false" :
+            filtered_unstructured = [avu for avu in unstructured if not avu['a'].startswith('sys::')]
+
+        # filter namespaces from unstructured data, to prevent duplicate displaying
+        filtered_unstructured = [avu for avu in filtered_unstructured if not avu['a'].startswith('user::namespace')]
+
+        #now add the unstructured metadata
+        #These are the filtered, unstructured AVUs 
+        filtered_unstructured_coll_avu = [AVU2data(avu['a'], avu['v'], avu['u']) for avu in filtered_unstructured]
+
+        structured["_unstructured"] = structure_unstructured_avus(filtered_unstructured_coll_avu, '::')
+
+        #structured is one dict with namespaces as keys
+        #TODO: IDEA: maybe cut the intended use from the displayname? project instead of PROJECT_project?
+        #TODO: unstructured avus can contain multiples! Consider using a multi-dict or show as list?
+        json_data_display_for_coll = {format_schema_name(namespace): metadata for namespace, metadata in structured.items()}
+
+        # add _namespace_details to namespace (displayed first because of _)
+        for ns in namespaces:  
+            if not structured[ns.identifier]:
+                continue
+            structured[ns.identifier]['_namespace_details'] = {k: v for k, v in asdict(ns).items() if v} 
+        
+        # For the display RAW-METADATA we still want to get all_AVUs
+        query = cached_iqry.qcollmeta(path)
+        raw_coll_avu = [AVU2data(m[CollectionMeta.name], m[CollectionMeta.value], m[CollectionMeta.units]) for m in query
+                        if current_user.settings.get('sysmeta', 'true') == "true" 
+                        or not m[CollectionMeta.name].startswith('sys::')]
+            
+# TODO: object metadata can also be structured!
 
 # Query for object metadata
     object_avu = []
@@ -215,26 +289,27 @@ def coll_meta():
             units = object_metadata[DataObjectMeta.units]
             if current_user.settings.get('sysmeta', 'true') == "true" or not name.startswith('sys::'):
                 object_avu.append(AVU2data(name, value, units))
+
     return render_template('metadata.html', 
                                 collection=path, 
                                 project=project,
                                 edit_allowed=edit_allowed,
-                                coll_avu=coll_avu, 
+                                coll_avu=raw_coll_avu, 
                                 object_avu=object_avu, 
-                                json_data=json_data_display, 
+                                json_data=json_data_display_for_coll, 
                                 tabname=tabname
                                 )
 
 @bp.route('_setKeepOnlineUntil', methods=['GET'])
 def setKeepOnlineUntil():
-    selectionStr = request.args.get('selection','None', type=str)
-    collection = request.args.get('collection','None', type=str)
+    selectionStr = request.args.get('selection', 'None', type=str)
+    collection = request.args.get('collection', 'None', type=str)
 
     days = 0
     try:
         days = int(selectionStr)
     except ValueError:
-        logging.warning( f"unknown selection for _setKeepOnlineUntil: {selectionStr}")
+        logging.warning(f"unknown selection for _setKeepOnlineUntil: {selectionStr}")
         return('DONE')
     data = {
         'collection': collection,
