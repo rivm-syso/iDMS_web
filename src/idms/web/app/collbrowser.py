@@ -793,7 +793,7 @@ def _collcontents(path, offset, limit, filterstr, key, order):
     qd_filters = [Criterion('=', Collection.name, path)]
 
     if 'displayname' in filters:
-        qc_filters.append(Criterion('like', Collection.name, f'%{filters["displayname"]}%'))
+        qc_filters.append(Criterion('like', Collection.name, f'{path}/%{filters["displayname"]}%'))
         qd_filters.append(Criterion('like', DataObject.name, f'%{filters["displayname"]}%'))
         
     if 'display_field' in filters:
