@@ -58,7 +58,7 @@
     <div class="card-header">
       <div class="card-title"><h3><b>Metadata Editor</b></h3>
       </div>
-      <!-- for testing, uncomment these -->
+      <!-- for testing, uncomment these
       <div style="clear: both">
         <h5><b>ID: </b>{{ id }}</h5>
         <h5><b>Project Name: </b>{{ project_name }}</h5>
@@ -75,7 +75,7 @@
         <h5><b>schemapath: </b><span id="debug_schemapath"></span></h5>
         <h5><b>intended_use: </b><span id="debug_intended_use"></span></h5>
       </div>
-      
+      -->
 
     </div>
     <div class="card-body">
@@ -87,7 +87,7 @@
     <div class="card-footer sticky-footer">
       <button class="btn btn-primary formsubmit {{ id }}-save_btn" type="submit" name="save" id="{{ id }}-save_btn" formnovalidate form="{{ id }}-metaForm" {% if edit_allowed == 'false' %}hidden{% endif %}>Save</button>
       <!-- Only display the Continue button for dataset_uploads (never disable!)-->
-      <button class="btn btn-primary formsubmit {{ id }}-continue_btn" type="submit" name="continue" id="{{ id }}-continue_btn" formnovalidate form="{{ id }}-metaForm" {% if proceed_to_upload_allowed %}enabled{% else %}hidden{% endif %}>Save & Continue</button>
+      <button class="btn btn-primary formsubmit {{ id }}-continue_btn" type="submit" name="continue" id="{{ id }}-continue_btn" formnovalidate form="{{ id }}-metaForm" {% if proceed_to_upload_allowed == 'true' %}enabled{% else %}hidden{% endif %}>Save & Continue</button>
       <button class="btn btn-danger float-right {{ id }}-delete_btn" type="button" id="{{ id }}-delete_btn" {% if edit_allowed == 'false' %}hidden{% endif %}>Delete all data</button>
     </div>
   </div>
