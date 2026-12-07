@@ -172,6 +172,14 @@ $('.meta-tabs').on('shown.bs.tab', function(event){
     }
 });
 
+function disableValueHighlighting() {
+    document.querySelectorAll(
+        '#json-tree-1 .object-type-value-title'
+    ).forEach(function(element) {
+        element.onclick = null;
+    });
+}
+
 function avu_table() {
 // Show unit is by default not checked, if checked values != None are displayed
     if ( $("#metatoggle").is(':checked') ) {
@@ -186,14 +194,9 @@ function avu_table() {
     } else {
         $('.unitvalues').hide();
     }
-
-    // Remove JsonTree selection/highlighting when row is clicked
-    document.querySelectorAll(
-        '#json-tree-1 .object-type-value-title'
-    ).forEach(function (element) {
-        element.onclick = null;
-    });    
+// Remove JsonTree selection/highlighting when row is clicked
 }
+
 
 $("#metatoggle, #unittoggle").on("change", function () {
     avu_table();
@@ -201,8 +204,8 @@ $("#metatoggle, #unittoggle").on("change", function () {
 
 $jsontree.setConfiguration({
     text: {
-        objectText: "<small>[record]<small>",
-        arrayText: "<small>[list]<small>"
+        objectText: "",
+        arrayText: ""
     }
 });
 
@@ -217,7 +220,7 @@ function bindingOptions() {
             enabled: false
         },
         paging: {
-            enabled: true
+            enabled: false
         },
         sideMenu: {
             enabled: false,
@@ -228,10 +231,10 @@ function bindingOptions() {
         title: {
             enableFullScreenToggling: false,
             showFullScreenButton: false,
-            text: "",
-            showCloseOpenAllButtons: true,
+            showCloseOpenAllButtons: false,
             showCopyButton: false
         },
+        convertClickedValuesToString: true,
         fileDroppingEnabled: false,
         hideRootObjectNames: true,
         jsonIndentSpaces: 4,
@@ -242,12 +245,12 @@ function bindingOptions() {
         showEmailOpenButtons: false,
         showChildIndexes: false,
         showCommas: false,
-        showExpandIcons: false,
+        showExpandIcons: true,
         showObjectSizes: false,
         showPropertyNameQuotes: false,
         showStringQuotes: false,
         showValueColors: true,
-        sortPropertyNames: false,
+        sortPropertyNames: true,
         data: currentJsonData,
 
         events: {
@@ -261,6 +264,10 @@ function bindingOptions() {
                         });
                     });
                 }
+            }, onOpenAll: function(element) {
+                avu_table();
+            }, onCloseAll: function(element) {
+                avu_table();
             }
         }
     };
@@ -276,4 +283,27 @@ $(document).ready(function() {
     tabElement.tab('show')
 })
 
+// Use Ctrl-c to copy highlighted element to clipboard
+document.addEventListener("keydown", function(event) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c") {
+        const selectedElement = document.querySelector(
+            "#json-tree-1 .highlight-selected"
+        );
+        // Prevent default behaviour Ctrl-c
+        event.preventDefault();
+        event.stopImmediatePropagation();
+
+        if (!selectedElement) return;
+
+        const value = (
+            $("#metatoggle").is(":checked")
+                    ? selectedElement.querySelector(".formatvalues")?.textContent
+                    : selectedElement.querySelector(".rawvalues")?.textContent
+            ) ?? selectedElement.querySelector(".value")?.textContent;
+
+            navigator.clipboard.writeText( 
+                value.trim()
+        );
+    }
+}, true);
 </script>

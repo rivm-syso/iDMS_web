@@ -195,13 +195,16 @@
 <div class="tab-pane h-100" id="refdatameta" role="tabpanel" aria-labelledby="refdatameta-tab">
       {{ metadata_widget.render_metadata_editor(
           id="comp_refdata_metadata_"+RD.name,
-          prefix=metadata_prefix,
           project_name=RD.name, 
           collection=collection, 
-          meta_default_values_collection='',
-          edit_allowed='true',
-          schemata_data_url=url_for('metaedit.schemata_for_reference_dataset', collection=collection, refdata_name=RD.name),
-          attribute_type=attribute_type
+          default_values_collection='',
+          edit_allowed=true,
+          proceed_to_upload_allowed=false,
+          schemata_and_namespaces_data_url=url_for('metaedit.generate_display_schemata_and_namespaces', 
+                                                    collection=collection, 
+                                                    project_name=RD.name,
+                                                    intended_use='REFERENCE_DATASET',
+                                                    show_independent_namespaces=true)
       ) }}
 </div>
 

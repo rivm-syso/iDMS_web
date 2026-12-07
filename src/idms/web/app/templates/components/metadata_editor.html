@@ -1,31 +1,55 @@
-{% macro render_metadata_editor(id, prefix, project_name, collection, meta_default_values_collection, edit_allowed, schemata_data_url, attribute_type) %}
+{#
+  This widget allows editing of structured metadata on a collection or object.
+  HOWEVER users can't edit arbitrary structured metadata. ONLY metadata for which the
+  project provides a schema-file can be edited.
 
-<script>
-  var formaction = 'default';
+  Besides just editing existing information we also want to allow creation of new metadata based on schemata.
+  This gives us two sources of information.
 
-  // edit_allowed can be a string or a boolean, for uniform handling:
-  {% set edit_allowed = edit_allowed|string|lower %}
-</script>
-             
+  - It allows selection of the namespace on the left side.
+  - A namespace contains structured data
+  - A namespace links to a schema file, a schema_ui-file and other information (like default-data)
+#}
+
+{% macro render_metadata_editor(
+    id,
+    namespace,
+    project_name,
+    collection,
+    default_values_collection,
+    edit_allowed,
+    proceed_to_upload_allowed,
+    schemata_and_namespaces_data_url
+  )
+%}
+
+{# *_allowed can be a string or a boolean, for uniform handling, convert to string #}
+{% set edit_allowed = edit_allowed|string|lower %}
+{% set proceed_to_upload_allowed = proceed_to_upload_allowed|string|lower %}
+
 <!-- Spinner overlay -->
 <div id="loading-spinner" style="display:none;">
   <div class="spinner"></div>
 </div>
 
-<div class="selectgrid h-100">
+<div class="selectgrid h-100" id="{{id}}">
   <div class="card selectlist">
     <div class="card-header">
       <div class="card-title">Available schemata for: <b>{{ project_name }}</b></div>
     </div>
-    <table id="{{ id }}-schemata-table" data-toggle='table' data-multi-sort="true" data-sort-name="order" data-sort-order="asc"
-      data-url="{{ schemata_data_url }}" data-checkbox-header="false">
+    <table id="{{ id }}-schemata-table"
+      data-toggle='table'
+      data-multi-sort="true"
+      data-sort-name="display_order"
+      data-sort-order="asc"
+      data-url="{{ schemata_and_namespaces_data_url }}">
       <thead>
         <tr>
-          <th data-field="selected" data-checkbox="true" title="Checking the box will display the form. Unchecking the box will delete all metadata in the form"></th>
-          <th data-field="schema" data-sortable="true">Schema Name</th>
-          <th data-field="schema_has_data" data-visible="false">has_data</th>
+          <th data-field="contains_data" data-visible="false"></th>
+          <th data-field="display_name" data-sortable="true">Schema Name</th>
+          <th data-field="namespace" data-visible="false"></th>
           <th data-field="schemapath" data-visible="false"></th>
-          <th data-field="order" data-visible="false"></th>
+          <th data-field="display_order" data-visible="false"></th>
         </tr>
       </thead>
     </table>
@@ -34,29 +58,37 @@
     <div class="card-header">
       <div class="card-title"><h3><b>Metadata Editor</b></h3>
       </div>
-      <!-- for testing, uncomment these  
+      <!-- for testing, uncomment these -->
       <div style="clear: both">
         <h5><b>ID: </b>{{ id }}</h5>
-        <h5><b>Prefix for metadata: </b>{{ prefix }}</h5>
         <h5><b>Project Name: </b>{{ project_name }}</h5>
         <h5><b>Collection to store values on: </b>{{ collection }}</h5>
-        <h5><b>Collection to read default values from: </b>{{ meta_default_values_collection }}</h5>
+        <h5><b>Collection to read default values from: </b>{{ default_values_collection }}</h5>
         <h5><b>edit_allowed: </b>{{ edit_allowed }}</h5>
-        <h5><b>data url to get schemata: </b>{{ schemata_data_url }}</h5>
-        <h5><b>attribute type: </b>{{ attribute_type }}</h5>
-      </div> 
-      -->
+        <h5><b>proceed_to_upload_allowed: </b>{{ proceed_to_upload_allowed }}</h5>
+        <h5><b>data url to get schemata: </b>{{ schemata_and_namespaces_data_url }}</h5>
+      </div>
+      <hr>
+       <div style="clear: both">
+        <h5><b>display_name: </b><span id="debug_displayname"></span></h5>
+        <h5><b>namespace: </b><span id="debug_namespace"></span></h5>
+        <h5><b>schemapath: </b><span id="debug_schemapath"></span></h5>
+        <h5><b>intended_use: </b><span id="debug_intended_use"></span></h5>
+      </div>
+      
+
     </div>
     <div class="card-body">
       <div id="{{ id }}-schema-error" class="alert alert-danger" style="display: none; white-space: pre-line;"></div>
       <div id="{{ id }}-reactform">
-        <center>SELECT A SCHEMA FILE...</center>
+        <center><h4>SELECT A SCHEMA FILE...</h4></center>
       </div>
     </div>
     <div class="card-footer sticky-footer">
       <button class="btn btn-primary formsubmit {{ id }}-save_btn" type="submit" name="save" id="{{ id }}-save_btn" formnovalidate form="{{ id }}-metaForm" {% if edit_allowed == 'false' %}hidden{% endif %}>Save</button>
       <!-- Only display the Continue button for dataset_uploads (never disable!)-->
-      <button class="btn btn-primary formsubmit {{ id }}-continue_btn" type="submit" name="continue" id="{{ id }}-continue_btn" form="{{ id }}-metaForm" {% if prefix == 'user::upload::metadata::' %}enabled{% else %}hidden{% endif %}>Save & Continue</button>
+      <button class="btn btn-primary formsubmit {{ id }}-continue_btn" type="submit" name="continue" id="{{ id }}-continue_btn" formnovalidate form="{{ id }}-metaForm" {% if proceed_to_upload_allowed %}enabled{% else %}hidden{% endif %}>Save & Continue</button>
+      <button class="btn btn-danger float-right {{ id }}-delete_btn" type="button" id="{{ id }}-delete_btn" {% if edit_allowed == 'false' %}hidden{% endif %}>Delete all data</button>
     </div>
   </div>
 </div>
@@ -67,32 +99,34 @@
 <script src="{{ url_for('static', filename='js/bootstrap-table.min.js') }}"></script>
 
 <script>
-
-
 (() => {
   var selectedSchema = "";
+  var selectedNamespace = "";
   let isFormChanged = false;
   let isFormInitialized = false;
-  let ignoreCheck = false;
-  let uncheckDueToError = false;
+  let formaction; // this will be set by the "name" of the form-submit-buttons, and can be "continue" or "save"
 
   // Define Save button based on class, to ensure en/disabling works.
   const saveButton = $('#{{ id }}-save_btn');
   const continueButton = $('#{{ id }}-continue_btn');
+  const deleteButton = $('#{{ id }}-delete_btn');
 
-  // Initialy disable save and continue  button
-  saveButton.prop('disabled', true);
-  continueButton.prop('disabled', true);
+  // Initialy disable all buttons
+  disableAllButtons(true)
+
+  // Extract name from schemapath
+  function getSelectedSchemaName() {
+    return selectedSchema.match(/\/([^/]+)\.json$/)?.[1];
+  }
 
   // Warning if form is changed (only when edit allowed)
   function confirmIfChanged() {
     if (isFormChanged) {
       {% if edit_allowed == 'true' %}
-      const selectedSchemaName = selectedSchema.match(/\/([^/]+)\.json$/)?.[1];
       const proceed = confirm(
-        `You have unsaved changes in schema '${selectedSchemaName}' \nIf you switch to another schema these changes will be lost
-        \nCancel -> Return and Save to prevent deleting the changed metadata in '${selectedSchemaName}'
-        \nOK -> Proceed, Unsaved metadata in '${selectedSchemaName}' will be deleted!`
+        `You have unsaved changes in schema '${getSelectedSchemaName()}' \nIf you switch to another schema these changes will be lost
+        \nCancel -> Return and click Save to prevent deleting the changed metadata in '${getSelectedSchemaName()}'
+        \nOK -> Proceed, unsaved metadata in '${getSelectedSchemaName()}' will be deleted!`
       );
       if (!proceed) return false;
       {% endif %}
@@ -100,35 +134,53 @@
     return true;
   }
 
-  // Update the collection when a schema is enabled or disabled
-  const toggleRow = function (schemapath, schema_action) {
+  // Refresh the Bootstrap table and re-highlight schemapath, if given
+  function refreshTable(schemapath) {
+    const table = $("#{{ id }}-schemata-table");
+
+    table.one("post-body.bs.table", function () {
+        if (schemapath) {
+            const data = table.bootstrapTable("getData");
+            const index = data.findIndex(row => row.schemapath === schemapath);
+
+            if (index !== -1) {
+                table.find(`tr[data-index="${index}"]`).addClass("highlight");
+            }
+        }
+    });
+
+    table.bootstrapTable("refresh", {silent: true});
+  }
+
+  function disableAllButtons(true_or_false) {
+    saveButton.prop('disabled', true_or_false);
+    continueButton.prop("disabled", true_or_false);
+    deleteButton.prop("disabled", true_or_false);
+  }
+
+  // Delete metadata and namespace
+  function deleteData(namespace, schemapath) {
+    const deleteform = confirm(`Going to delete ALL metadata in schema '${getSelectedSchemaName()}' \nDo you want to proceed?`);
+    if (!deleteform)
+      return;
+
     $.ajax({
       method: "POST",
-      url: "{{ url_for('metaedit.set_schemata_for_collection') }}",
+      url: "{{ url_for('metaedit.remove_namespace_from_collection') }}",
       contentType: "application/json; charset=utf-8",
       dataType: "json",
       data: JSON.stringify({
         collection: "{{ collection }}",
         schemapath: schemapath,
-        action: schema_action,
-        meta_default_values_collection: "{{ meta_default_values_collection }}",
-        attr_type: "{{ attribute_type }}",
-        prefix: "{{ prefix }}"
+        namespace: namespace
       })
     }).done(function () {
+        unmountSchemaForm();
         refreshTable();
-        if (schema_action == 'remove') {
-          selectedSchema = "";
-          saveButton.prop('disabled', true);
-          continueButton.prop("disabled", true);
-        }
+        selectedSchema = "";
+        selectedNamespace = "";
+        disableAllButtons(true)
     });
-  }
-
-  function refreshTable() {
-      $("#{{ id }}-schemata-table").bootstrapTable("refresh", {
-        silent: true
-      });
   }
 
     // Error Displaying
@@ -148,29 +200,23 @@
   function showSpinner() {
       document.getElementById("loading-spinner").style.display = "block";
   }
+
   function hideSpinner() {
       document.getElementById("loading-spinner").style.display = "none";
   }
 
-  function handleFormError(error) {
-    const errorMessage = error
+  function handleFormError(errors) {
+
+    // turn single error message to list
+    errors = Array.isArray(errors) ? errors : [errors];
+    const errorMessage = errors
       .map(error => error.stack || error.message || String(error))
       .join('\n');
-    error = Array.isArray(error) ? error : [error];
 
     const schemaname = selectedSchema
-      ? selectedSchema.split('/').pop()
-      : 'unknown';
+      ? selectedSchema.split('/').pop() : 'unknown';
 
-    saveButton.prop('disabled', true);
-    continueButton.prop("disabled", true);
-
-    uncheckDueToError = true;
-
-    $('#{{ id }}-schemata-table').bootstrapTable('uncheckBy', {
-      field: 'schemapath',
-      values: [selectedSchema]
-    });
+    disableAllButtons(true)
 
     // Show error LAST
     showSchemaError(
@@ -181,25 +227,26 @@
   }
 
   // Load the correct schema form when a schema is selected
-  const loadSchema = function(schemapath) {
+  const loadSchema = function(display_name, namespace, schemapath, intended_use) {
 
-    // Remove the currently displayed form immediately
-    unmountSchemaForm();
+    //display additional debugging information:
+    $('#{{ id }} #debug_displayname').text(display_name)
+    $('#{{ id }} #debug_namespace').text(namespace)
+    $('#{{ id }} #debug_schemapath').text(schemapath)
+    $('#{{ id }} #debug_intended_use').text(intended_use)
 
-    // set selectedSchema and determine schemaName for display
     selectedSchema = schemapath
-
-    // Reset error-uncheck flag for this new load
-    uncheckDueToError = false;
+    selectedNamespace = namespace
 
     $.ajax({
       method: "GET",
       url: '{{ url_for("metaedit.get_schema_and_data") }}',
       data: {
-        schemapath: schemapath,
         collection: "{{ collection }}",
-        meta_default_values_collection: "{{ meta_default_values_collection }}",
-        prefix: "{{ prefix }}"
+        namespace: namespace,
+        schemapath: schemapath,
+        default_values_collection: "{{ default_values_collection }}",
+        intended_use: intended_use,
       },
       contentType: "application/json; charset=utf-8",
       dataType: "json",
@@ -207,6 +254,7 @@
           let schema;
           let uiSchema;
           let data;
+          let used_default_data;
 
           // Parse schema
           try {
@@ -233,21 +281,24 @@
           }
           // All JSON parsed successfully
           try {
+            console.log(schema)
             renderFormFunction(
+              namespace,
+              schemapath,
               schema,
               uiSchema,
+              intended_use,
               data,
               '{{ id }}-reactform'
             );
 
-            // enable Save button for prefilled default metadata (there is data in the form)
-            if ("{{ prefix }}" === 'default_metadata::' && Object.keys(data).length > 0) {
+            // enable Save & Continue button for prefilled default metadata (there is data in the form)
+            used_default_data = JSON.parse(result.used_default_data)
+            if (used_default_data) {
               saveButton.prop('disabled', false);
-            };
-            // enable Save & Continue button for uploads (there is data in the form)
-            if ("{{ prefix }}" === 'user::upload::metadata::' && Object.keys(data).length > 0) {
-              saveButton.prop('disabled', false);
-              continueButton.prop('disabled', false);
+              if ('{{ proceed_to_upload_allowed }}' == 'true') {
+                continueButton.prop('disabled', false);
+              }
             };
 
           } catch (error) {
@@ -266,19 +317,9 @@
             }
           }
 
-          // Do the uncheck first
-          uncheckDueToError = true;
-
-          $('#{{ id }}-schemata-table').bootstrapTable('uncheckBy', {
-            field: 'schemapath',
-            values: [schemapath]
-          });
-
           // Display the error LAST
           showSchemaError(message);
-
-          saveButton.prop('disabled', true);
-          continueButton.prop("disabled", true);
+          disableAllButtons(true);
         }
     })
   }
@@ -295,87 +336,56 @@
     hideSchemaError();
   };
 
+  // Styling of bootstrap table
+  const rowStyleFunction = function(row, index) {
+    if (row.contains_data) {
+        return {
+            classes: 'table-secondary'
+        };
+    }
+    return {};
+}
+  const rowAttributeFunction = function(row, index) {
+    if (row.contains_data) {
+        return {
+            class: 'contains_complete_data',
+            title: 'Metadata present'
+        };
+    }
+    return {};
+}
+
+  const clickRowFunction = function (row, $element, field) {
+      // prevent overwrite already filled metadata by clicking selected row
+      if (row.schemapath === selectedSchema)
+        return;
+
+      if (!confirmIfChanged())
+        return;
+
+      unmountSchemaForm();
+      disableAllButtons(true);
+
+      loadSchema(row.display_name, row.namespace, row.schemapath, row.intended_use);
+
+      // Highlight new row
+      $('#{{ id }}-schemata-table tr').removeClass('highlight');
+      $element.addClass('highlight');
+
+      if (row.contains_data) {
+        deleteButton.prop('disabled', false);
+        continueButton.prop('disabled', false);
+      }
+    }
 
   // Install bootstraptable event handlers
   $('#{{ id }}-schemata-table').bootstrapTable({
-    // On Row Click
-    onClickRow: function (row, $element, field) {
-
-      if (row.selected === false) return;
-      // prevent overwrite already filled metadata by clicking selected row
-      if (row.schemapath === selectedSchema) return;
-      if (!confirmIfChanged()) return;
-      unmountSchemaForm();
-      loadSchema(row.schemapath);
-      $('#{{ id }}-schemata-table tr').removeClass('highlight');
-      $element.addClass('highlight');
-    },
-    // On Check
-    onCheck: function (row, $element) {
-      if (ignoreCheck) {
-        ignoreCheck = false;
-        return;
-        }
-      if (!confirmIfChanged()) {
-        $('#{{ id }}-schemata-table').bootstrapTable('uncheckBy', {
-          field: 'schemapath',
-          values: [row.schemapath]
-        });
-      }
-      toggleRow(row.schemapath, 'add');
-      loadSchema(row.schemapath);
-      $('#{{ id }}-schemata-table tr').removeClass('highlight');
-      $element.addClass('highlight');
-      return;
-    },
-    // On UnCheck
-    onUncheck: function (row) {
-      {% if edit_allowed == 'true' %}
-        selectedSchema = row.schemapath
-        // Automatic uncheck caused by a schema error
-        if (uncheckDueToError && !row.schema_has_data) {
-          uncheckDueToError = false;
-
-          toggleRow(row.schemapath, 'remove');
-          $('#{{ id }}-schemata-table tr').removeClass('highlight');
-          return;
-        }
-
-        // Warning that metadata is deleted due to error ( Error is displayed, metadata remains)
-        if (uncheckDueToError && row.schema_has_data ) {
-          ignoreCheck = true;
-          $('#{{ id }}-schemata-table').bootstrapTable('checkBy', {
-            field: 'schemapath',
-            values: [row.schemapath]
-          });
-          return;
-        }
-
-        // Warning that metadata will be deleted (Only if data is changed, )
-        if (isFormChanged || row.schema_has_data) {
-          const selectedSchemaName = selectedSchema.match(/\/([^/]+)\.json$/)?.[1];
-          if (!confirm(
-            `Unchecking the select box will delete ALL metadata in '${selectedSchemaName}'. Do you want to proceed?`
-          )) {
-            ignoreCheck = true;
-            $('#{{ id }}-schemata-table').bootstrapTable('checkBy', {
-              field: 'schemapath',
-              values: [row.schemapath]
-            });
-            return;
-          }
-        };
-
-        // Uncheck row, if no error occured, and no metadata will be deleted
-        toggleRow(row.schemapath, 'remove');
-        if (selectedSchema == row.schemapath) {
-          unmountSchemaForm();
-        }
-
-      {% endif %}
-    }
+    rowStyle: rowStyleFunction,
+    rowAttributes: rowAttributeFunction,
+    onClickRow: clickRowFunction
   })
 
+  //Define log as logging
   const log = (type) => console.log.bind(console, type);
   let metaForm;
 
@@ -383,81 +393,86 @@
     isFormInitialized = true;
     isFormChanged = false;
 
-    // Disable form entries when editing is not allowed
+    // Disable form entries and buttons when editing is not allowed
     {% if edit_allowed == 'false' %}
       setTimeout(function () {
         const frm = $("#{{ id }}-metaForm");
-        saveButton.prop("disabled", true);
+        disableAllButtons(true)
         frm.find("input, select, textarea, button").prop("disabled", true);
         frm.find("a").addClass("disabled-link");
       } , 50);
     {% endif %}
   }
 
-  function renderFormFunction(schema, uiSchema, data, elementId) {
+  function renderFormFunction(namespace, schemapath, schema, uiSchema, intended_use, data, elementId) {
+    console.log(schema)
     window.renderJsonSchemaForm({
+      namespace: namespace,
       schema: schema,
       uiSchema: uiSchema,
+      intended_use: intended_use,
       formData: data,
       elementId: elementId,
       onChange: function () {
-            if (!isFormInitialized) return;
+            if (!isFormInitialized)
+              return;
             // Mark the form as changed
             isFormChanged = true;
             // Enable the Save button
-            saveButton.prop("disabled", false);
-            continueButton.prop("disabled", false);
+            disableAllButtons(false)
           },
-      onSubmit: formSubmit,
+      onSubmit: function (e) {
+                    data = {
+                      data: e.formData,
+                      collection: "{{ collection }}",
+                      schemapath: schemapath,
+                      namespace: namespace,
+                      intended_use: intended_use,
+                      action: formaction
+                    },
+                    // store metadata
+                    showSpinner();
+                    $.ajax({
+                      method: "POST",
+                      url: '{{ url_for("metaedit.store_metadata") }}',
+                      contentType: "application/json; charset=utf-8",
+                      dataType: "json",
+                      data: JSON.stringify(data),
+                      success: function () {
+                        // disable Save button
+                        saveButton.prop("disabled", true);
+                        continueButton.prop("disabled", false);
+                        // enable Delete button now there is data to delete
+                        deleteButton.prop("disabled", false)
+                        // Clear changed-flag
+                        isFormChanged = false;
+                        refreshTable(schemapath);
+                        if (formaction === 'continue') {
+                          window.location.replace('{{ url_for("upload.upload_data", coll=collection) }}');
+                        }
+                        hideSpinner()
+                      },
+                      error: function () {
+                        handleFormError("ERROR storing data on collection")
+                        hideSpinner()
+                      }
+                  });
+                },
+
       onError: log("Form errors:"),
       formId: "{{ id }}-metaForm",
       afterInitFunction: afterFormInit
     });
   }
 
-  // Disable checkbox in schemata list when edit not allowed
-  {% if edit_allowed == 'false' %}
-  $('#{{ id }}-schemata-table').on('post-body.bs.table', function() {
-      $('#{{ id }}-schemata-table .bs-checkbox input').addClass('disabled-checkbox').prop('disabled', true);
+  deleteButton.on('click', function () {
+      deleteData(selectedNamespace, selectedSchema)
   });
-  {% endif %}
-  let formaction;
-  // Set a value for formaction
+
+  // Set a value for formaction, triggered by both submit-buttons, triggered before the actual submit event!
   $('button.formsubmit[form="{{ id }}-metaForm"]').on('click', function () {
       formaction = this.name;
   });
-
-  function formSubmit(e) {
-    data = {
-      data: e.formData,
-      collection: "{{ collection }}",
-      schemapath: selectedSchema,
-      prefix: "{{ prefix }}",
-      action: formaction
-    },
-    // store metadata
-    showSpinner();
-    $.ajax({
-    method: "POST",
-    url: '{{ url_for("metaedit.store_metadata") }}',
-    contentType: "application/json; charset=utf-8",
-    dataType: "json",
-    data: JSON.stringify(data),
-    success: function () {
-      // disable Save button
-      saveButton.prop("disabled", true);
-      // Clear changed-flag
-      isFormChanged = false;
-      refreshTable();
-      if (formaction === 'continue') {
-        window.location.replace('{{ url_for("upload.upload_data", coll=collection) }}');
-      }
-      hideSpinner()
-    },
-    error: function () {
-    }
-  });
-}
 
 })()
 </script>

@@ -2,7 +2,7 @@
 {% import 'components/metadata_editor.html' as metadata_widget %}
 
 {% block heading %}
-<h2>Upload metadata for: <b>{{ name }}</b></h2>
+<h2>Upload metadata for: <b>{{ collection_name }}</b></h2>
 {% endblock %}
 
 {%block menuname %}
@@ -12,13 +12,16 @@ menuname='upload_meta'
 {% block content %}
       {{ metadata_widget.render_metadata_editor(
           id="comp_upload_metadata",
-          prefix=prefix,
           project_name=project_name, 
           collection=collection, 
-          meta_default_values_collection=meta_default_values_collection,
-          edit_allowed='true',
-          schemata_data_url=url_for('metaedit.schemata_for_dataset_upload', collection=collection, project_name=project_name),
-          attribute_type=attribute_type
+          default_values_collection=default_values_collection,
+          edit_allowed=edit_allowed,
+          proceed_to_upload_allowed=True,
+          schemata_and_namespaces_data_url=url_for('metaedit.generate_display_schemata_and_namespaces', 
+                                                    collection=collection, 
+                                                    project_name=project_name,
+                                                    intended_use='MANUAL_UPLOAD',
+                                                    show_independent_namespaces=true)
       ) }}
 
 {% endblock %}

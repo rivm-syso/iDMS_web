@@ -1,28 +1,53 @@
 import os
 import json
-import jsonavu
 import logging
 from flask import render_template, Blueprint, request, jsonify, current_app
 from flask_login import current_user
-from idms.web.app.utils import cached_iqry
 from idms.web.app.utils.projectdb_api import rest_call
-from idms.common.constants.attribute_names import (
-                            ATTR_SCHEMA_IN_USE,
-                            ATTR_PROJECT_SUFFIX,
-                            ATTR_DATASET_UPLOAD_SUFFIX,
-                            ATTR_DATASET_DEFAULT_SUFFIX,
-                            ATTR_REFERENCE_SUFFIX,
-                            ATTR_METADATA_PREFIX,
-                            ATTR_UPLOAD_DEFAULT_PREFIX,
-                            ATTR_UPLOADMETA,
-                            AVU2JSON_PREFIX
-                        )
+from idms.web.app.utils import cached_iqry
 from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.irods_structured_metadata import (
+    get_all_namespaces,
+    get_json_from_collection,
+    add_json_to_object,
+    remove_json_from_object
+)
 from irods.models import CollectionMeta
 from irods.exception import CollectionDoesNotExist, DataObjectDoesNotExist
 from pathlib import Path
 
+
+from idms.common.constants.constants import (
+    INTENDED_USE
+)
+
+from idms.common.model.dataclasses import (
+    Namespace
+)
+
+
 bp = Blueprint('metaedit', __name__, url_prefix='/metaedit')
+
+@bp.route('/metadata_editor')
+def metadata_editor():
+    collection = request.args.get("collection", '', type=str)
+    project_name = request.args.get('project')
+    edit_allowed = request.args.get('edit_allowed', False)
+
+    # Actually the metadata-editor is less of a generic metadata editor and more of a schema-form-editor.
+    # It ONLY allows editing of metadata for which a schema is defined, usually on the project level.
+    # that's why we have such a close relation to default-collection, project-details etc.
+
+    project_details, _ = rest_call('GET', 'projects/{}'.format(project_name))
+    default_values_collection = project_details.get('default_collection', '')
+    selectedSchema = None 
+    return render_template('collectionmeta.html',
+                             collection=collection,                                         #we store data on it
+                             default_values_collection=default_values_collection,
+                             project_name=project_name,                                     #defines search path for schematas
+                             selectedSchema=selectedSchema,
+                             edit_allowed=edit_allowed
+                            )
 
 
 def schemaPaths(name: str) -> str:
@@ -37,7 +62,7 @@ def schemaPaths(name: str) -> str:
     raise AttributeError
 
 
-def get_schemata( schema_collection ):
+def get_schemata(schema_collection):
     """ Return list of all schemata from the leaf down to the base collection
         as a dictionary:
         {
@@ -48,23 +73,17 @@ def get_schemata( schema_collection ):
     def get_schemata_in_coll(coll):
         result = {}
         for obj in coll.data_objects:
-
             schema_path = Path(obj.name)
             # Only display .json
             if schema_path.suffix != '.json':
                 continue
-
             result[schema_path.stem] = f"{coll.path}/{obj.name}"
-
         return result
 
     result = {}
-
     schema_collection_path = Path('/', current_user.irods_zone, schema_collection)
-
     with irods_manager.session(current_user) as session:
-        
-        while schema_collection_path != '/' and schema_collection_path != Path('/', current_user.irods_zone, schemaPaths('SCHEMATA_BASE_PATH')).parent: 
+        while schema_collection_path != '/' and schema_collection_path != Path('/', current_user.irods_zone, schemaPaths('SCHEMATA_BASE_PATH')).parent:
             try:
                 schema_coll = session.collections.get(str(schema_collection_path))
                 result.update(get_schemata_in_coll(schema_coll))
@@ -76,126 +95,120 @@ def get_schemata( schema_collection ):
     return result
 
 
-@bp.route('/metadata_editor')
-def metadata_editor(): 
-    collection = request.args.get("collection", '', type=str)
-    project = request.args.get('project')
-    edit_allowed = request.args.get('edit_allowed', False)
-    project_details, _ = rest_call('GET', 'projects/{}'.format(project))
-    prefix = ATTR_METADATA_PREFIX
-    attribute_type=ATTR_SCHEMA_IN_USE + ATTR_DATASET_UPLOAD_SUFFIX
-    name = os.path.basename(collection)
-    meta_default_values_collection = project_details.get('default_collection', '')
-    metadata = cached_iqry.qcollmeta(collection) #the typed version tries reading the unit field as a python type
-    metadict = cached_iqry.qcollmetadict(collection)
-    avudata = [ { 'a': avu[CollectionMeta.name][len(ATTR_UPLOADMETA):], 'v': avu[CollectionMeta.value], 'u': avu[CollectionMeta.units] } for avu in metadata if avu[CollectionMeta.name].startswith(ATTR_METADATA_PREFIX) ]
-    data = jsonavu.avu2json(avudata, AVU2JSON_PREFIX)
-    selectedSchema = metadict.get(ATTR_SCHEMA_IN_USE + ATTR_DATASET_UPLOAD_SUFFIX, None)     
-    return render_template('collectionmeta.html',
-                            name=name, 
-                            collection=collection, #Same collection, but the meta-edit-component expects the collection to be called 'collection'
-                            meta_default_values_collection=meta_default_values_collection, 
-                            project=project, 
-                            selectedSchema=selectedSchema, 
-                            prefix=prefix,
-                            data=data, 
-                            attribute_type=attribute_type,
-                            edit_allowed=edit_allowed
-                            )
-
-
-@bp.route('/schemata_project')
-def schemata_for_project():
-    """ Schemata for a project
-    """
-    project_name = request.args.get('project_name', '')
-    meta_schemata_collection = Path('/', current_user.irods_zone, schemaPaths('SCHEMATA_BASE_PATH'), schemaPaths('PROJECT_SCHEMATA_PATH'), project_name)
-    meta_values_collection = request.args.get('collection')
-    prefix=ATTR_METADATA_PREFIX
-    suffix=ATTR_PROJECT_SUFFIX
-    return schemata(meta_schemata_collection, meta_values_collection, prefix, suffix)
-
-
-@bp.route('/schemata_dataset_upload')
-def schemata_for_dataset_upload():
-    """ Schemata for a dataset upload
-    """
-    project_name = request.args.get('project_name', '')
-    meta_schemata_collection = Path('/', current_user.irods_zone, schemaPaths('SCHEMATA_BASE_PATH'), schemaPaths('DATASET_SCHEMATA_PATH'), project_name)
-    meta_values_collection = request.args.get('collection')
-    prefix=ATTR_UPLOADMETA
-    suffix=ATTR_DATASET_UPLOAD_SUFFIX
-    return schemata(meta_schemata_collection, meta_values_collection, prefix, suffix)
-
-@bp.route('/schemata_dataset_editmeta')
-def schemata_for_dataset_editmeta():
-    """ Schemata for a dataset when editing metadata
-    """
-    project_name = request.args.get('project_name', '')
-    meta_schemata_collection = Path('/', current_user.irods_zone, schemaPaths('SCHEMATA_BASE_PATH'), schemaPaths('DATASET_SCHEMATA_PATH'), project_name)
-    meta_values_collection = request.args.get('collection')
-    prefix=ATTR_METADATA_PREFIX
-    suffix=ATTR_DATASET_UPLOAD_SUFFIX
-    return schemata(meta_schemata_collection, meta_values_collection, prefix, suffix)
-
-@bp.route('/schemata_dataset_default')
-def schemata_for_dataset_default():
-    """ Schemata for a dataset, available as default metadata, used in a dataset upload
-    """
-    project_name = request.args.get('project_name', '')
-    meta_schemata_collection = Path('/', current_user.irods_zone, schemaPaths('SCHEMATA_BASE_PATH'), schemaPaths('DATASET_SCHEMATA_PATH'), project_name)
-    meta_values_collection = request.args.get('collection')
-    prefix=ATTR_UPLOAD_DEFAULT_PREFIX
-    suffix=ATTR_DATASET_DEFAULT_SUFFIX
-    return schemata(meta_schemata_collection, meta_values_collection, prefix, suffix)
-
-
-@bp.route('/schemata_reference')
-def schemata_for_reference_dataset():
-    """ Schemata for a reference dataset, so not linked to a project
-    """
-    refdata_name = request.args.get('refdata_name', '')
-    meta_schemata_collection = Path('/', current_user.irods_zone, schemaPaths('SCHEMATA_BASE_PATH'), schemaPaths('REFERENCE_DATASET_SCHEMATA_PATH'), refdata_name)
-    meta_values_collection = request.args.get('collection')
-    prefix=ATTR_METADATA_PREFIX
-    suffix=ATTR_REFERENCE_SUFFIX
-    return schemata(meta_schemata_collection, meta_values_collection, prefix, suffix)
-
-
-def schemata(meta_schemata_collection :Path, meta_values_collection :str, prefix: str, suffix :str):
-    """ Returns a list of schemata
+# ------------------------------------------------------
+@bp.route('/schemata_and_namespaces')
+def generate_display_schemata_and_namespaces():
+    """ Returns a list of display information for the bootstrap-table, containing all available schemata
+        and all namespaces currently in use for which a schema is defined.
+        Depending on type, the namespace-identifier might need to be prefixed as well.
 
         Request parameter is the upload path
         Returns a bootstraptable data structure like:
         {
         'rows': [
-                    {'schema': <schemaname>,
-                    'selected: True or False,
-                    'schema_has_data': True or False,
-                    'schemapath': <schemapath>,
-                    'order': order to display the schemata
+                    {'display_name': original name of schema, without any prefix, used for display,
+                    'namespace': should be "name" or "identifier"
+                    'contains_data': True or False,
+                    'intended_use: schema is used in this specific context
+                    'schemapath': location of the schema definition,
+                    'selectable': whether the schema is selectable
+                    'display_order': order to display the schemata
                 }, {...}
             ]
         }
+
+        Input: project
+               collection
+               intended_use  (the type of namespace PROJECT, DATASET_DEFAULTS, DATASET) determines where to start searching for schemata
+               show_independent_namespaces
     """
+    project_name = request.args.get('project_name', '')
+    values_collection = request.args.get('collection')
+    # the next two parameters determine hich kind of schematas are displayed, ONLY Schemata or also Namespaces independed of Schemata
+    intended_use = request.args.get('intended_use', None)
+    show_independent_namespaces = request.args.get('show_independent_namespaces', 'False') == 'True'
 
-    # Retrieve available schemata for this project
-    available_schemata = get_schemata(meta_schemata_collection)
+    schemata_search_path = Path('/', current_user.irods_zone, schemaPaths('SCHEMATA_BASE_PATH'))
 
-    # Get schemata in use for the collection (specific suffix -> type)
-    schemata_in_use = [a[CollectionMeta.value] for a in cached_iqry.qcollmetavals(meta_values_collection, ATTR_SCHEMA_IN_USE + suffix)]
+    if intended_use == INTENDED_USE.DATASET:
+        schemata_search_path /= Path(schemaPaths('DATASET_SCHEMATA_PATH'), project_name)
+    elif intended_use == INTENDED_USE.MANUAL_UPLOAD:
+        schemata_search_path /= Path(schemaPaths('DATASET_SCHEMATA_PATH'), project_name)
+    elif intended_use == INTENDED_USE.PROJECT:
+        schemata_search_path /= Path(schemaPaths('PROJECT_SCHEMATA_PATH'), project_name)
+    elif intended_use == INTENDED_USE.DATASET_DEFAULTS:
+        schemata_search_path /= Path(schemaPaths('DATASET_SCHEMATA_PATH'), project_name)
+    elif intended_use == INTENDED_USE.REFERENCE_DATASET:
+        schemata_search_path /= Path(schemaPaths('REFERENCE_DATASET_SCHEMATA_PATH'), project_name)
+    else:
+        schemata_search_path = None #this should be the case if we don't want to see any schemata and really only want to see existing namespaces
 
-    # If the form has data there is a metadata attribute with a combination of <prefix> and the path of the schema
-    coll_meta_names = [a[CollectionMeta.name] for a in cached_iqry.qcollmeta(meta_values_collection)]
+    display_rows = []
 
-    rows = [
-        {'schema': k, 
-         'selected': v in schemata_in_use, 
-         'schema_has_data': prefix + v in coll_meta_names, 
-         'schemapath': v, 
-         'order': v.count('/')} for k, v in available_schemata.items()
-    ]
-    return jsonify({'rows': rows})
+    # Retrieve all the namespaces in use on this collection that have a schema associated!
+    # It's possible we will filter here by type/use_case later
+    with irods_manager.session(current_user) as session:
+        # we could also add disabled namespaces: https://examples.bootstrap-table.com/#column-options/checkbox-disabled.html#view-html
+
+        # Namespaces have unique identifiers, so this will just convert the list into a dict=
+        # We need either ALL namespaces with a schemapath OR those with schemapath AND the correct type
+        usable_namespaces = {
+            ns.identifier: ns
+            for ns in get_all_namespaces(session, values_collection)
+            if ns.schemapath # no schemapath: it's definitely not usable
+            and (
+                ( show_independent_namespaces and not ns.intended_use )  # namespace has no type and we want 'free' namespaces
+                or ( ns.intended_use == intended_use )  # or it has a type we want
+            )
+        }
+
+    all_namespaces_in_use = usable_namespaces.keys()
+
+    # Make a list of all the namespaces for schemata we are already displaying, this is necessary to avoid displaying them a second time as a namespace
+    already_displayed_namespaces = []
+    # FIRST: all the schemata that are available, with or without actual data, in order of deepness/specificity
+    if schemata_search_path:
+        # Retrieve all the available schemata for this project (even if no data on collection yet)
+        available_schemata = get_schemata(schemata_search_path)
+        for k, v in available_schemata.items():
+            # the schemata we found will create new namespaces. Those namespace-identifiers need to be prefixed by the schema-type,
+            # this will make the namespace-identifier for schema 'rivm' into 'dataset_defaults_rivm' or 'project_rivm'
+            prefixed_namespace_identifier = k
+            if intended_use and not intended_use == INTENDED_USE.DATASET:
+                prefixed_namespace_identifier = f"{intended_use}_{k}"
+            already_displayed_namespaces.append(prefixed_namespace_identifier)
+            display_rows.append(
+                {
+                    'display_name': k,
+                    'namespace': prefixed_namespace_identifier,
+                    'contains_data': prefixed_namespace_identifier in all_namespaces_in_use,
+                    'intended_use': intended_use,
+                    'schemapath': v,
+                    'selectable': True,
+                    'display_order': v.count('/')
+                }
+            )
+
+    # SECOND: all namespaces that have a schema-path but havent been handled yet!
+    if show_independent_namespaces:
+        for k, ns in usable_namespaces.items():
+            if k in already_displayed_namespaces:
+                # this namespace is already shown as one of the available schemata
+                continue
+            # since its a usable_namespace (i.e. has a schema-path) we can add it now:
+            display_rows.append(
+                {
+                    'display_name': k,
+                    'namespace': k,
+                    'contains_data': False,
+                    'intended_use': None,
+                    'schemapath': ns.schemapath,
+                    'selectable': ns.schemapath is not None,  #later we could also display namespaces without schemapath!
+                    'display_order': 9999        #just put them at the end
+                }
+            )
+
+    return jsonify({'rows': display_rows})
 
 
 @bp.route('_store_metadata', methods=['POST'])
@@ -207,55 +220,41 @@ def store_metadata():
     collection = request.json.get('collection')
     data = request.json.get('data')
     schemapath = request.json.get('schemapath')
-    prefix = request.json.get('prefix')
+    namespace = request.json.get('namespace')
+    intended_use = request.json.get('intended_use', None)
 
-    if not (collection and schemapath and prefix):
+    if not (collection and schemapath and namespace):
         return jsonify({}), 500
     try:
-        store_collection_metadata_structured(collection, data, schemapath, prefix)
+        with irods_manager.session(current_user) as session:
+                add_json_to_object(session, collection, data, namespace, schemapath=schemapath, intended_use=intended_use)
         return jsonify({'result': 'OK'}), 200
     except Exception as e:
         logging.error(f'Not allowed to edit this metadata: {e}')
         return jsonify({}), 500
 
 
-@bp.route('_set_schemata_for_collection', methods=['POST'])
-def set_schemata_for_collection():
-    """ Store the schemata used on the collection with
-        key ATTR_UPLOAD_PREFIX
-        There can be multiple schemata
+@bp.route('_remove_namespace_from_collection', methods=['POST'])
+def remove_namespace_from_collection():
+    """ remove namespace from a collection
 
         args:
-            attr_type: default schema attribute or in use attribute
+            namespace: default schema attribute or in use attribute
             collection: collection path
-            schemapath: path to the schema dataobject
-            action(str): add or remove
     """
-    attr_type = request.json.get('attr_type')
+    namespace = request.json.get('namespace')
     collection = request.json.get('collection')
-    schemapath = request.json.get('schemapath')
-    action = request.json.get('action')
-    prefix = request.json.get('prefix')
 
-    if not (collection and schemapath and action):
+    if not (collection and namespace):
         return jsonify({}), 500
-    if action == 'add':
-        try:
-            cached_iqry.addcollmetaval(collection, attr_type, schemapath)
-            return jsonify({ 'result': 'OK' }), 200
-        except Exception as e:
-            logging.error(f'Not allowed to add schemata: {e}')
-            return jsonify({}), 500
-    if action == 'remove':
-        # Remove the related metadata
-        try:
-            cached_iqry.delcollmeta(collection, attr_type, schemapath)
-            store_collection_metadata_structured(collection, None, schemapath, prefix)
-            remove_collection_metadata(collection, prefix + schemapath)
-            return jsonify({ 'result': 'OK' }), 200
-        except Exception as e:
-            logging.error(f'Not allowed to remove schemata: {e}')
-            return jsonify({}), 500
+
+    try:
+        with irods_manager.session(current_user) as session:
+            remove_json_from_object(session, collection, namespace)
+        return jsonify({ 'result': 'OK' }), 200
+    except Exception as e:
+        logging.error(f'Not allowed to remove schemata: {e}')
+        return jsonify({}), 500
 
 
 def remove_all_constraints(schema_json :dict) ->dict:
@@ -276,6 +275,12 @@ def remove_all_constraints(schema_json :dict) ->dict:
                 schema_json[key] = []
             if key == "minItems" and isinstance(value, int):
                 schema_json[key] = 0
+            if key == "minLength" and isinstance(value, int):
+                schema_json[key] = 0
+            if key == "type" and isinstance(value, list):
+                schema_json[key].append("null")  #allow empty text fields
+            if key == "type" and isinstance(value, str):
+                schema_json[key] = [value,"null"]  #allow empty text fields
             else:
                 # check lower level items (nested)
                 remove_all_constraints(value)
@@ -310,7 +315,7 @@ def remove_specific_constraints(schema_json :dict, keys :list = None) ->dict:
 
         # Remove specific keys from "required"
         if "required" in schema_json and isinstance(schema_json["required"], list):
-            schema_json["required"] = [ field for field in schema_json["required"] if field not in keys ]
+            schema_json["required"] = [field for field in schema_json["required"] if field not in keys]
 
         # Traverse properties while knowing the property name, these could be nested!
         if "properties" in schema_json and isinstance(schema_json["properties"], dict):
@@ -337,181 +342,141 @@ def remove_specific_constraints(schema_json :dict, keys :list = None) ->dict:
 def get_schema_and_data():
     """ Retrieve a metadata schema, the uiSchema
     and the already existing metadata for the schema
+    and determine whether default metadata was used in the form
 
     Params:
         schemapath: path to the schema dataobject
         collection: path to the collection
-        
+        remove_constraints: boolean, if displaying/editing default data constraints need to be deactivated to allow partial data!
+
     Error handling:
         Errors will be displayed in the interface
-        5 kind of errors can occur: 
+        5 kind of errors can occur:
             1) json.loads() error (invalid json)
-            2) reactJSON.Parse() error (valid json, not readable in React) 
+            2) reactJSON.Parse() error (valid json, not readable in React)
                 -> displayed in form
             3) ui_json.loads() error
-            4) ui_json Parse error 
+            4) ui_json Parse error
                 -> displayed in form
             5) validation error in JSON (conditions are not met)
                 -> displayed and highlighted in Form
     """
-    
     schema = "{}"
     ui_schema = "{}"
     data = "{}"
-    
-    prefix = request.args.get('prefix')
+
+    namespace = request.args.get('namespace')
+    values_collection = request.args.get('collection')
     schemapath = request.args.get('schemapath')
-    meta_default_values_collection = request.args.get('meta_default_values_collection')
-    meta_values_collection = request.args.get('collection')
-    metadata_infered = current_app.config.get('METADATA_INFERED', {})
+    default_values_collection = request.args.get('default_values_collection')
+    intended_use = request.args.get('intended_use')
 
     with irods_manager.session(current_user) as session:
         obj = session.data_objects.get(schemapath)
 
-    with obj.open('r') as f:
-        schema = f.read().decode('UTF-8')
+        with obj.open('r') as f:
+            schema = f.read().decode('UTF-8')
 
-        # the json schema is always provided and should be readable
-        try:
-            schema_json = json.loads(schema)
-        except json.JSONDecodeError as e:
-            logging.error(f"Invalid schema JSON: {schemapath}: {e}")
-            return jsonify({
-                'error': f'Invalid schema JSON: {schemapath.split('/')[-1]}. Fixing the JSON will enable you to add or edit metadata',
-                'details': str(e)
-            }), 400
-        except Exception as e:
-            logging.error(f"Error loading schema JSON: {schemapath}: {e}")
-            return jsonify({
-                'error': f'Error loading schema JSON: {schemapath.split('/')[-1]}',
-                'details': str(e)
-            }), 500
-
-        # Remove specific required constraints from schema
-        # if metadata is inferred by other metadata fields
-        for schemaname, keys in metadata_infered.items():
-            if schemapath.endswith(schemaname):
+            # the json schema is always provided and should be readable
+            try:
                 schema_json = json.loads(schema)
-                schema_json = remove_specific_constraints(
-                    schema_json, keys
-                )
+            except json.JSONDecodeError as e:
+                logging.error(f"Invalid schema JSON: {schemapath}: {e}")
+                return jsonify({
+                    'error': f'Invalid schema JSON: {schemapath.split('/')[-1]}. Fixing the JSON will enable you to add or edit metadata',
+                    'details': str(e)
+                }), 400
+            except Exception as e:
+                logging.error(f"Error loading schema JSON: {schemapath}: {e}")
+                return jsonify({
+                    'error': f'Error loading schema JSON: {schemapath.split('/')[-1]}',
+                    'details': str(e)
+                }), 500
+
+            # Remove specific required constraints from specific schemata
+            # if metadata is inferred by other sys:: metadata fields, for example sys::dataset_id
+            metadata_infered = current_app.config.get('METADATA_INFERED', {})
+            for schemaname, keys in metadata_infered.items():
+                if schemapath.endswith(schemaname):
+                    schema_json = json.loads(schema)
+                    schema_json = remove_specific_constraints(
+                        schema_json, keys
+                    )
+                    schema = json.dumps(schema_json)
+
+            # Remove all required constraints for dataset default metadata
+            if intended_use == 'DATASET_DEFAULTS':
+                schema_json = json.loads(schema)
+                schema_json = remove_all_constraints(schema_json)
                 schema = json.dumps(schema_json)
 
-        # Remove all required constraints for default metadata
-        if prefix == ATTR_UPLOAD_DEFAULT_PREFIX:
-            schema_json = json.loads(schema)
-            schema_json = remove_all_constraints(schema_json)
-            schema = json.dumps(schema_json)
-
-    # Find UI schema, if provided
-    ui_schemapath = (
-        os.path.dirname(schemapath)
-        + '/ui/ui_'
-        + os.path.basename(schemapath)
-    )
-
-    # Validate the ui_schema if provided
-    try:
-        ui_obj = session.data_objects.get(ui_schemapath)
-        with ui_obj.open('r') as f:
-            ui_schema = f.read().decode('UTF-8')
-            ui_schema_json = json.loads(ui_schema)
-            ui_schema = json.dumps(ui_schema_json)
-    except json.JSONDecodeError as e:
-        logging.error(f"Invalid UI schema JSON: {ui_schemapath}: {e}")
-        return jsonify({
-                'error': f'Invalid UI schema JSON: {ui_schemapath.split('/')[-1]}',
-                'details': str(e)
-            }), 400
-    # ui schema is optional, so pass if collection or object is not in iRODS
-    except CollectionDoesNotExist as e:
-        logging.info(f'ui folder does not exist for {ui_schemapath}')
-        pass
-    except DataObjectDoesNotExist as e:
-        logging.info(f'ui json file does not exist for {ui_schemapath}')
-        pass
-        
-    default_data = {}
-
-    # find default metadata from default values collection 
-    if meta_default_values_collection:
-        default_data = get_collection_metadata_structured(
-            meta_default_values_collection,
-            ATTR_UPLOAD_DEFAULT_PREFIX
-        ).get(schemapath, {})
-
-    # The default metadata for dataset upload is the Project metadata
-    if meta_default_values_collection == meta_values_collection:
-        project_schemapath = schemapath.replace(
-            schemaPaths('DATASET_SCHEMATA_PATH'),
-            schemaPaths('PROJECT_SCHEMATA_PATH')
+        # Find UI schema, if provided (we test if it exists, it's optional)
+        #TODO: a namespace could also contain a path to its schema-ui-file?
+        ui_schemapath = (
+            os.path.dirname(schemapath)
+            + '/ui/ui_'
+            + os.path.basename(schemapath)
         )
 
-        default_data = get_collection_metadata_structured(
-            meta_default_values_collection,
-            ATTR_METADATA_PREFIX
-        ).get(project_schemapath, {})
+        # Validate the ui_schema if provided
+        try:
+            ui_obj = session.data_objects.get(ui_schemapath)
+            with ui_obj.open('r') as f:
+                ui_schema = f.read().decode('UTF-8')
+                ui_schema_json = json.loads(ui_schema)
+                ui_schema = json.dumps(ui_schema_json)
+        except json.JSONDecodeError as e:
+            logging.error(f"Invalid UI schema JSON: {ui_schemapath}: {e}")
+            return jsonify({
+                    'error': f'Invalid UI schema JSON: {ui_schemapath.split('/')[-1]}',
+                    'details': str(e)
+                }), 400
+        # ui schema is optional, so pass if collection or object is not in iRODS
+        except CollectionDoesNotExist as e:
+            logging.info(f'ui folder does not exist for {ui_schemapath}')
+            pass
+        except DataObjectDoesNotExist as e:
+            logging.info(f'ui json file does not exist for {ui_schemapath}')
+            pass
 
-    # 
-    used_data = get_collection_metadata_structured(
-        meta_values_collection,
-        prefix
-    ).get(schemapath, {}) or {}
+        # We want to control the ui behaviour depending on whether default data is used
+        used_default_data = False
 
-    # Default values first, then existing values overwrite them
-    data = default_data | used_data
+        # First check if any data is set
+        data = get_json_from_collection(session, values_collection, namespace) or {}
+        # If no data is set, try to find default data for this schema
+        if not data:
+            default_data = {}
+
+            # find default metadata from default values collection,
+            # The default values have to be in a namespace on the default_values_collection with intended_use "DATASET_DEFAULTS",
+            # and a matching namespace schema. If it doesn't exists we don't have default values.
+            if default_values_collection:
+                default_values_namespace = next(
+                                            (ns for ns in get_all_namespaces(session, default_values_collection)
+                                                    if ns.intended_use == "DATASET_DEFAULTS"
+                                                    and ns.schemapath == schemapath)
+                                            , None)
+
+                # The default values for default metadata is the project metadata. This way users only have to fill in metadata once
+                if intended_use == 'DATASET_DEFAULTS':
+                    default_values_namespace = next(
+                                                (ns for ns in get_all_namespaces(session, default_values_collection)
+                                                        if ns.intended_use == "PROJECT"
+                                                        and ns.schemapath == schemapath)
+                                                , None)
+                    
+                if default_values_namespace:
+                    default_data = get_json_from_collection(session, default_values_collection, default_values_namespace.identifier) or {}
+
+            # Use default data in form
+            if default_data:
+                data = default_data
+                used_default_data = True
 
     return jsonify({
         'schema': schema,
         'ui_schema': ui_schema,
-        'data': json.dumps(data)
+        'data': json.dumps(data),
+        'used_default_data': used_default_data 
     })
-
-
-def get_collection_metadata_structured(collection :str, prefix :str) -> dict:
-    """ Get schema metadata from a collection
-
-        Removes the ATTR_UPLOADPREFIX prefix from attribute name
-
-        Use jsonavu package to retrieve metadata structure
-    """
-    start = len(prefix)
-    collection_metadata = cached_iqry.qcollmeta(collection)
-    jsonavu_metadata = [
-        {
-            'a': record[CollectionMeta.name][start:],
-            'v': record[CollectionMeta.value],
-            'u': record[CollectionMeta.units]
-        } for record in collection_metadata if record[CollectionMeta.name].startswith(prefix)
-    ]
-    data = jsonavu.avu2json(jsonavu_metadata, AVU2JSON_PREFIX) or {}
-    return data
-
-
-def remove_collection_metadata(collection, prefix):
-    """ Remove metadata with a specified prefix from collection
-    """
-    metadata = cached_iqry.qcollmeta(collection)
-    for record in metadata:
-        if record[CollectionMeta.name].startswith(prefix):
-            cached_iqry.delcollmeta(collection, record[CollectionMeta.name])
-
-
-def store_collection_metadata_structured(collection, data, schemapath, prefix):
-    """ Store schema metadata from a collection
-
-        Use jsonavu package to create metadata structure
-
-        Does not modify data from other schemata
-    """
-    existing_data = get_collection_metadata_structured(collection, prefix)
-    existing_data[schemapath] = data
-    jsonavu_metadata = jsonavu.json2avu(existing_data, AVU2JSON_PREFIX)
-    remove_collection_metadata(collection, prefix)
-    for avu in jsonavu_metadata:
-        
-        # prevent saving of unwanted residual schema name, if on json top level all schemata are unchecked
-        if avu['u'] == f'{AVU2JSON_PREFIX}_0_z':
-            continue
-        
-        cached_iqry.addcollmetaval(collection, f"{prefix}{avu['a']}", avu['v'], avu['u'])

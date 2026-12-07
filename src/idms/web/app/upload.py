@@ -7,7 +7,6 @@ import os
 import shutil
 import logging
 import time
-import jsonavu
 from flask import Blueprint, render_template, redirect, request, url_for, flash, current_app
 from flask_login import current_user, login_required
 from idms.web.app.utils.datafield import datafield, Datatypes
@@ -19,7 +18,6 @@ import re
 from irods.models import Collection, CollectionMeta
 from irods.column import Criterion
 
-
 from idms.common.irods.irods_sessions import irods_manager
 from idms.common.filesys.fs_irods import fs_irods
 
@@ -28,20 +26,37 @@ from idms.common.constants.attribute_names import (
         ATTR_UPLOAD,
         ATTR_UPLOADNAME,
         ATTR_UPLOADPARENT,
-        ATTR_UPLOADSETTINGS ,
-        ATTR_UPLOADMETA, 
-        ATTR_SCHEMA_IN_USE,
-        ATTR_DATASET_UPLOAD_SUFFIX,
+        ATTR_UPLOADSETTINGS,
         META_SUFFIXLENGTH,
-        AVU2JSON_PREFIX
         )
+
+from idms.common.constants.constants import (
+    INTENDED_USE,
+    UploadType
+)
+
+from idms.common.irods.irods_structured_metadata import (
+    remove_json_from_object,
+    get_all_namespaces
+)
 
 from idms.web.app.utils import cached_iqry
 
+bp = Blueprint('upload', __name__, url_prefix='/upload')
 
-# remove spacial characters, but there is no need to only allow [a-zA-Z_], quotes, paranthesis, "@" are all valid characters
-# for AVU keys a stronger sanitazition might be desired, allowing only [0-9a-Z_:-]
-def sanitize(s, strong=False):
+
+def sanitize(s :str, strong :bool = False) -> str:
+    """ Remove special characters, but there is no need to only allow [a-zA-Z_], 
+        quotes, paranthesis, "@" are all valid characters
+        for AVU keys a stronger sanitation might be desired, allowing only [0-9a-Z_:-]
+
+    Args:
+        s (str): _description_
+        strong (bool, optional): _description_. Defaults to False.
+
+    Returns:
+        str: _description_
+    """
     s = s.replace("\t", "    ")
     if strong:
         s = re.sub(r"[^0-9a-zA-Z_: -]", "", s).strip()
@@ -50,7 +65,15 @@ def sanitize(s, strong=False):
         s = re.sub(r"[^ -ÿ]", "", s)
     return s.strip()
 
-def validate_collection_name(s):
+
+def validate_collection_name(s :str) -> tuple[bool, set[str]]:
+    """ Validate the collection_name 
+    Args:
+        s (str): _description_
+
+    Returns:
+        _type_: _description_
+    """
     allowed_set = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 
     # True if text contains characters outside the allowed set
@@ -59,7 +82,8 @@ def validate_collection_name(s):
 
     return is_valid, invalid_chars
 
-def format_invalid_characters(cl):
+
+def format_invalid_characters(cl :str) -> str:
     """Show invalid characters in readable format
 
     Args:
@@ -74,14 +98,8 @@ def format_invalid_characters(cl):
     }
     return ' '.join([REPLACEMENTS.get(s, s) for s in cl])
 
-class UploadType:
-    Pending = 'pending'
-    Ready = 'ready'
-    Done = 'done'
 
-bp = Blueprint('upload', __name__, url_prefix='/upload')
-
-def collection_basename(coll):
+def collection_basename(coll :str) -> str:
     """Return the basename of a collection without the path, and without the numeric suffix
 
     So /rivmZone_acc_01/projects/ngslab/output/230911_NB502001_0032_AHTFHKAFX3_0000
@@ -97,7 +115,7 @@ def collection_basename(coll):
 
 
 #there is a generate_unique_dataset_from in irods_helper
-def unique_coll(base_coll, prefix=None, use_date=False):
+def unique_coll(base_coll :str, prefix :str =None, use_date :bool =False) -> str:
     """Create a collection with a unique collection name
 
     The unique name will consist of an optional prefix, an optional date and a number.
@@ -152,7 +170,6 @@ def show_uploads():
     return render_template('uploads.html')
 
 
-
 @bp.route('_pendinguploads')
 def pending_uploads():
     state = request.args.get('state', UploadType.Pending)
@@ -200,21 +217,28 @@ def upload_settings():
         data = { k: meta.get(f'{ATTR_UPLOADSETTINGS}{k}', '') for k in FIELDS }
         return render_template('upload_settings.html', name=name, coll=coll, projects=my_projects, fields=FIELDS, data=data)
     if request.method == 'POST':
+        #This is when we continue from the first upload step, i.e. we just changed the selected project. In this case delete all the old metadata-namespaces.
         data = request.form.to_dict()
         coll = data.get('coll')
         projectID = data.get('projectID')
-        projectID_meta_current = cached_iqry.qcollmetadict(coll).get(f'{ATTR_UPLOADSETTINGS}projectID', None)
-        if projectID_meta_current is not None and projectID != projectID_meta_current:
-            unset_upload_meta(coll)
+
+        # Check if project changed
+        if not cached_iqry.qcollmetaval(coll, ATTR_UPLOADSETTINGS + 'projectID') == projectID:
+            with irods_manager.session(current_user) as session:
+                all_upload_ns = [ns for ns in get_all_namespaces(session, coll) if ns.intended_use == INTENDED_USE.MANUAL_UPLOAD]
+                for ns in all_upload_ns :
+                    remove_json_from_object(session, coll, ns.identifier)
         collection_name = data.get('collection')
         valid, invalid_chars = validate_collection_name(collection_name)
         if not valid:
             invalid_character_string = format_invalid_characters(invalid_chars)
             flash(f'Please use alphanumeric characters only in collection name. Found invalid characters: {invalid_character_string}', 'error')
-            return redirect(url_for('upload.upload_settings', coll=coll))        
+            return redirect(url_for('upload.upload_settings', coll=coll))       
+
         for k, v in data.items():
             if k in FIELDS and v:
                 cached_iqry.scollmetaval(coll, f'{ATTR_UPLOADSETTINGS}{k}', str(v).strip())
+
         if data.get('submitbutton', 'save') == 'next':
             return redirect(url_for('upload.upload_meta', coll=coll))
         else:
@@ -225,45 +249,26 @@ def upload_settings():
 def upload_meta():
     if request.method == 'GET':
         collection = request.args.get('coll')
-        name = os.path.basename(collection)
+        collection_name = collection.split('/')[-1]
         if collection is None:
             return redirect(url_for('upload.show_uploads'))
         project_name = cached_iqry.qcollmetaval(collection, f'{ATTR_UPLOADSETTINGS}projectID')
         
-        meta_default_values_collection = None
+        if project_name is None:
+            return redirect(url_for('upload.show_uploads'))
+                
         # schemata for datasets in this project are here:
         if project_name:
             project_details, _ = rest_call('GET', 'projects/{}'.format(project_name))
-            meta_default_values_collection = project_details.get('default_collection', '')
-        
-        metadata = cached_iqry.qcollmeta(collection) #the typed version tries reading the unit field as a python type
-        avudata = [ { 'a': avu[CollectionMeta.name][len(ATTR_UPLOADMETA):], 'v': avu[CollectionMeta.value], 'u': avu[CollectionMeta.units] } for avu in metadata if avu[CollectionMeta.name].startswith(ATTR_UPLOADMETA) ]
-        data = jsonavu.avu2json(avudata, AVU2JSON_PREFIX)
+            default_values_collection = project_details.get('default_collection', '')
 
-        metadict = cached_iqry.qcollmetadict(collection) # no unit here, not needed
-        selectedSchema = metadict.get(ATTR_SCHEMA_IN_USE + ATTR_DATASET_UPLOAD_SUFFIX, None)     
-        prefix=ATTR_UPLOADMETA   
         return render_template('upload_meta.html',
+                                project_name=project_name, 
                                 coll=collection,   #This is for the menu! Just so we don't lose which collection we are working on when we switch inside the menu between upload_settings, upload_meta and upload_data
                                 collection=collection, #Same collection, but the meta-edit-component expects the collection to be called 'collection'
-                                meta_default_values_collection = meta_default_values_collection, 
-                                project_name=project_name, 
-                                name=name, #basename of the collection, usually the autogenerated 'cold-fractal' temporary collection
-                                selectedSchema=selectedSchema, 
-                                prefix=prefix,
-                                data=data, 
-                                attribute_type=ATTR_SCHEMA_IN_USE + ATTR_DATASET_UPLOAD_SUFFIX
-                                )
-
-
-def unset_upload_meta(collection):
-    metadata = cached_iqry.qcollmeta(collection) 
-    avudata = [ { 'a': avu[CollectionMeta.name], 'v': avu[CollectionMeta.value], 'u': avu[CollectionMeta.units] } for avu in metadata ]
-    for avu in avudata:
-        if avu['a'].startswith(ATTR_UPLOADMETA):
-            cached_iqry.delcollmeta(collection, avu['a'], avu['v'], avu['u'] )
-        if avu['a'] == [ATTR_SCHEMA_IN_USE + ATTR_DATASET_UPLOAD_SUFFIX]:
-            cached_iqry.delcollmeta(collection, avu['a'], avu['v'], avu['u'] )
+                                collection_name=collection_name,
+                                default_values_collection=default_values_collection, 
+                                edit_allowed=True)
 
 
 @bp.route('_uploaddata', methods=['GET', 'POST'])
@@ -294,11 +299,13 @@ def upload_actions():
     action = request.args.get('action')
     coll = request.args.get('coll')
     if action == 'finalize':
-        # show error message when metadata schema is not selected
-        list_of_used_schemata = [key for key in cached_iqry.qcollmetadict(coll).keys() if key.startswith(ATTR_UPLOADMETA)]
-        if len(list_of_used_schemata) == 0:
-            flash('No metadata schema was selected.', 'error')
-            return redirect(url_for('upload.upload_meta', coll=coll))
+        # show error message when no metadata schema was fileld out
+        # TODO: we want to mark specific schemata as required on a per project base
+        with irods_manager.session(current_user) as session:
+            all_upload_ns = [ns for ns in get_all_namespaces( session, coll ) if ns.intended_use == INTENDED_USE.MANUAL_UPLOAD]
+            if len(all_upload_ns) == 0:
+                flash('No metadata was added to dataset yet.', 'error')
+                return redirect(url_for('upload.upload_meta', coll=coll))
         cached_iqry.scollmetaval(coll, ATTR_UPLOAD, UploadType.Ready)
         return redirect(url_for('upload.show_uploads'))
     elif action == 'cancel':

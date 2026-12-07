@@ -20,11 +20,6 @@ from idms.web.app.utils.datafield import datafield, Datatypes
 from graphviz import Digraph
 from .utils import cached_iqry
 from idms.common.constants.attribute_names import  (
-    ATTR_UPLOAD_DEFAULT_PREFIX,
-    ATTR_METADATA_PREFIX,
-    ATTR_SCHEMA_IN_USE,
-    ATTR_PROJECT_SUFFIX,
-    ATTR_DATASET_DEFAULT_SUFFIX,
     ATTR_PROJECTID,
     ATTR_RUN_REQUESTINGUSER,
     ATTR_RUNSHEET_TAG
@@ -140,12 +135,12 @@ def show_projectdetails():
         metadata_collection=''
 
     processing = iso2dt(projectdetails.get('last_updated', EPOCH)) > iso2dt(projectdetails.get('last_verified', EPOCH))
-    return render_template('projectdetails.html', projectdetails=projectdetails, processing=processing,
-                           processname=processname, processgroup=processgroup, project_permissions=project_permissions(projectname),
-                           metadata_collection=metadata_collection,
-                           metadata_prefix=ATTR_METADATA_PREFIX, upload_default_prefix=ATTR_UPLOAD_DEFAULT_PREFIX,
-                           attribute_type_project=ATTR_SCHEMA_IN_USE + ATTR_PROJECT_SUFFIX,
-                           attribute_type_dataset_default=ATTR_SCHEMA_IN_USE + ATTR_DATASET_DEFAULT_SUFFIX,
+    return render_template('projectdetails.html', 
+                           projectdetails=projectdetails, 
+                           processing=processing,
+                           processname=processname, 
+                           processgroup=processgroup, 
+                           project_permissions=project_permissions(projectname),
                            departments=get_departments())
 
 @bp.route('_projectcolls')

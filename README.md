@@ -30,14 +30,14 @@ You can also activate the environment and then install the python packages from 
 
 When deploying on a production server we use a docker-image containing the conda environment.
 
-To debug the application  in visual studio, first activate the idms_web environment and then use a launch configuration like this:
+To debug the application in Visual Studio Code, first activate the idms_web environment and then use a launch configuration like this:
 
    {
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Python: Flask Package",
-      "type": "python",
+      "name": "Python: iDMS_web",
+      "type": "debugpy",
       "request": "launch",
       "module": "flask",
       "env": {
@@ -51,13 +51,27 @@ To debug the application  in visual studio, first activate the idms_web environm
         "--no-debugger",
         "--no-reload"
       ],
-      "jinja": true
+      "jinja": true,
+      "justMyCode": true
     }
   ]
   }
 
+in .vscode/settings.json it's helpful to associate the jinja-templates, 
+and add extraPaths for Python analysis:
 
-
+{
+    "python-envs.defaultEnvManager": "ms-python.python:conda",
+    "python-envs.defaultPackageManager": "ms-python.python:conda",
+    "files.associations": {
+        "*.html": "jinja-html",
+    },
+    "python.analysis.extraPaths": [
+        "../idms_common_irods/src",
+        "../idms_common_filesys/src",
+        "../idms_common_constants/src"
+    ]
+}
 
 
 ## Docker
@@ -167,7 +181,7 @@ or the output of a previous pipeline. For each project, one ore more processgrou
 ```
 
 
-## React JSONschema forms (rjsf)
+## React JSONschema forms (rjsf) for structured metadata
 
 New versions of React jsonschema forms (RJSF) cannot directly be imported in html through the script tag.
 To be able to import them in flask templates, we first build a small js bundle that has the relevant functions.
@@ -184,15 +198,14 @@ The resulting bundle is put in the static/js folder directly.
 
 ## Support
 
-
 For questions, bug reports, or feature requests:
 - Open an issue in the idms_common_irods GitHub repository.
 - Reach out to the iDMS maintenance team at BIR-intern@rivm.nl
 
-
 ## Contributing
+
+RIVM Department: BIR.ODD.IVO.RIVM
 
 ## License
 
-European Union Public Licence (EUPL) v. 1.2
-
+European Union Public Licence (EUPL) v1.2
