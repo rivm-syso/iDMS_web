@@ -3,7 +3,7 @@ const path = require('path');
 module.exports = {
   entry: './src/index.jsx',
   output: {
-    path: path.resolve(__dirname, '../app/static/js'), // Flask's static js folder
+    path: path.resolve(__dirname, '../src/idms/web/app/static/js'), // Flask's static js folder
     filename: 'rjsf_bundle.js',
   },
   module: {

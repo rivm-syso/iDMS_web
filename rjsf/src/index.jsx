@@ -86,7 +86,8 @@ window.renderJsonSchemaForm = function ({ schema, uiSchema, formData, elementId,
     const effectiveFormData = getDefaultFormState(
         validator,
         schema,
-        formData || {}
+        formData || {},
+        schema
     );
 
     roots[elementId].render(
