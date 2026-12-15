@@ -22,7 +22,7 @@ from interop import (
 
 from interop.core import summary as interop_summary
 
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 
 bp = Blueprint('websav', __name__, url_prefix='/websav')
 
@@ -736,30 +736,30 @@ def index():
     print(f'PATH : {irods_path}')
 
     if request.method == "GET" and irods_path:
-        with irods_manager.session(current_user) as session:
-            if session.collections.exists(irods_path):
-                metrics, cycle_boundaries = load_interop_metrics(session, irods_path)
+        session = UserManager().user(current_user).session()
+        if session.collections.exists(irods_path):
+            metrics, cycle_boundaries = load_interop_metrics(session, irods_path)
                 
-                run_info = metrics.run_info()
+            run_info = metrics.run_info()
                 
-                context["run_info"] = run_info
+            context["run_info"] = run_info
                 
-                context["q30_chart"] = q30bycycle(metrics, cycle_boundaries)
-                context["cluster_chart"] = clusterlane(metrics)
-                context["pf_occupied_chart"] = pf_vs_occupied(metrics)
-                context["summary_table"] = summary_tables(metrics)
-                context["overview_table"] = overview_metrics_table(metrics)
-                context["intensity_chart"] = intensitybycycle(metrics, cycle_boundaries)
-                context["base_percent_chart"] = base_percent_by_cycle(metrics, cycle_boundaries)
-                context["fwhm_chart"] = fwhm_by_cycle(metrics, cycle_boundaries)
-                context["error_rate_chart"] = error_rate_by_cycle(metrics, cycle_boundaries)
-                context["snr_chart"] = snr_by_cycle(metrics, cycle_boundaries)
+            context["q30_chart"] = q30bycycle(metrics, cycle_boundaries)
+            context["cluster_chart"] = clusterlane(metrics)
+            context["pf_occupied_chart"] = pf_vs_occupied(metrics)
+            context["summary_table"] = summary_tables(metrics)
+            context["overview_table"] = overview_metrics_table(metrics)
+            context["intensity_chart"] = intensitybycycle(metrics, cycle_boundaries)
+            context["base_percent_chart"] = base_percent_by_cycle(metrics, cycle_boundaries)
+            context["fwhm_chart"] = fwhm_by_cycle(metrics, cycle_boundaries)
+            context["error_rate_chart"] = error_rate_by_cycle(metrics, cycle_boundaries)
+            context["snr_chart"] = snr_by_cycle(metrics, cycle_boundaries)
                 
-                idx_data = get_indexing_metrics(metrics)
-                context["index_chart"] = idx_data["chart"]
-                context["index_table"] = idx_data["table"]
+            idx_data = get_indexing_metrics(metrics)
+            context["index_chart"] = idx_data["chart"]
+            context["index_table"] = idx_data["table"]
 
-            else:
-                context["error"] = f"iRODS Collection path not found: {irods_path}"
+        else:
+            context["error"] = f"iRODS Collection path not found: {irods_path}"
 
     return render_template("websav.html", context=context)

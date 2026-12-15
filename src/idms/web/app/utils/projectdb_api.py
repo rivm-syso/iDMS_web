@@ -49,7 +49,7 @@ def rest_call(request_type, endpoint, data={}, hostname=None, user=None, passwd=
             hostname = current_user.irods_server
     url = 'http://{}{}/{}'.format(hostname, prefix, endpoint)
     username = current_user.username if user is None else user
-    password = current_user.password if passwd is None else passwd
+    password = current_user.native_password if passwd is None else passwd
     auth = HTTPBasicAuth(username, password)
     return_data = {}
     if request_type in REQUESTS_METHODS:

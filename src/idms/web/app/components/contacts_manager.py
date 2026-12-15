@@ -6,17 +6,13 @@ Created on Tue Nov 19 09:05:26 2019
 @author: wierinve
 """
 
-import json
-from flask import abort, flash, Blueprint, render_template, redirect, request, url_for
-from flask_login import current_user, login_required
-from flask import jsonify
-from idms.web.app.utils.flaskcache import cache, key_zone, key_userzone, dep_zone, dep_userzone
-from irods.models import Collection, CollectionMeta, User, UserMeta
-from irods.column import Criterion
-from idms.web.app.utils.datafield import datafield
+
+from flask import Blueprint, render_template, request
+from flask_login import current_user
+
 from idms.web.app.utils.cached_iqry import *
-from idms.common.irods.irods_sessions import irods_manager
-from idms.web.app.utils.projectdb_api import EPOCH, iso2dt, search, rest_call, add_checkbox
+from idms.web.app.utils.flaskcache import cache, dep_userzone
+from idms.web.app.utils.projectdb_api import rest_call
 
 bp = Blueprint('contacts', __name__, url_prefix='/contacts')
 

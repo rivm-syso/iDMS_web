@@ -14,10 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def my_env():
-    """Return environment the current_user is logged in to or None if not set."""
-    if hasattr(current_user, "environment"):
-        return current_user.environment
-    return None
+    return getattr(current_user, "env_tag", None)
 
 
 class ICATDBUnavailableException(Exception):

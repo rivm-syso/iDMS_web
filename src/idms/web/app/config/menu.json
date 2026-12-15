@@ -67,7 +67,6 @@
     "feature": "admin",
     "children": [
       { "name": "diskspace", "label": "Disk Space", "icon": "fas fa-hdd", "url": "/reports/space" },
-      { "name": "irodssessions", "label": "iRODS Sessions", "icon": "fas fa-link", "url": "/reports/irodssessions" },
       { "name": "plugins", "label": "Plugins", "icon": "fas fa-puzzle-piece", "endpoint": "reports.plugin_report" },
       { "name": "system", "label": "System config", "icon": "fas fa-gears", "endpoint": "reports.system_report" }
     ]

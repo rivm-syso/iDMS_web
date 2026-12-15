@@ -9,25 +9,27 @@ Created on Tue Nov 19 09:05:26 2019
 import json
 import os
 import subprocess
-from flask import abort, flash, Blueprint, render_template, redirect, request, url_for, current_app
+
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
-from flask import jsonify
-from .utils.flaskcache import cache, dep_userzone, dep_zone
-from irods.models import Collection, CollectionMeta, User, UserMeta
-from irods.exception import CAT_NO_ROWS_FOUND
-from irods.column import Criterion
-from idms.web.app.utils.datafield import datafield, Datatypes
 from graphviz import Digraph
-from .utils import cached_iqry
-from idms.common.constants.attribute_names import  (
+from idms.common.constants.attribute_names import (
     ATTR_PROJECTID,
     ATTR_RUN_REQUESTINGUSER,
-    ATTR_RUNSHEET_TAG
+    ATTR_RUNSHEET_TAG,
 )
+from idms.common.irods.sessions import UserManager
+from irods.column import Criterion
+from irods.exception import CAT_NO_ROWS_FOUND
+from irods.models import Collection, CollectionMeta, User, UserMeta
+
 from idms.web.app.config.collbrowser import COLL_KEY_MAP
-from idms.common.irods.irods_sessions import irods_manager
-from .utils.projectdb_api import EPOCH, iso2dt, search, rest_call, add_checkbox
-from .processstats import runspermonth, runspermetaattr, runtimedist, runtimehist
+from idms.web.app.utils.datafield import Datatypes, datafield
+
+from .processstats import runspermetaattr, runspermonth, runtimedist, runtimehist
+from .utils import cached_iqry
+from .utils.flaskcache import cache, dep_userzone, dep_zone
+from .utils.projectdb_api import EPOCH, add_checkbox, iso2dt, rest_call, search
 
 bp = Blueprint('projects', __name__, url_prefix='/projects')
 
@@ -74,11 +76,11 @@ def get_process2list():
 
 @cache.memoize(timeout=86400, make_name=dep_zone)
 def get_departments():
-    with irods_manager.session(current_user) as session:
-        query = session.query(UserMeta.value).filter(
-            Criterion('=', UserMeta.name, 'sys::ad::department')).order_by(UserMeta.value).filter(
-            Criterion('!=', UserMeta.value, '*'))
-        departments = [ u[UserMeta.value] for u in query ]
+    session = UserManager().user(current_user).session()
+    query = session.query(UserMeta.value).filter(
+        Criterion('=', UserMeta.name, 'sys::ad::department')).order_by(UserMeta.value).filter(
+        Criterion('!=', UserMeta.value, '*'))
+    departments = [ u[UserMeta.value] for u in query ]
     return departments
 
 
@@ -118,12 +120,12 @@ def show_projectdetails():
     projectdetails, result = rest_call('GET', 'projects/{}'.format(projectname))
 
     # Retrieve groups associated with project
-    with irods_manager.session(current_user) as session:
-        query = session.query(User.name).filter(
-            Criterion('!=', User.type, "rodsuser")).filter(
-                Criterion('=', UserMeta.name, "projectID")).filter(
-                    Criterion('=', UserMeta.value, projectname)).order_by(User.name)
-        groups = [ datafield('group', u[User.name], Datatypes.IRODS_GROUP) for u in query ]
+    session = UserManager().user(current_user).session()
+    query = session.query(User.name).filter(
+        Criterion('!=', User.type, "rodsuser")).filter(
+            Criterion('=', UserMeta.name, "projectID")).filter(
+                Criterion('=', UserMeta.value, projectname)).order_by(User.name)
+    groups = [ datafield('group', u[User.name], Datatypes.IRODS_GROUP) for u in query ]
     projectdetails['groups'] = groups
     projectdetails['extra_groups'] = [ d for d in groups if d.value not in (projectdetails['user_group'], projectdetails['manager_group']) ]
 
@@ -217,7 +219,7 @@ def show_processdetails():
     """
     processname = request.args.get('name', '', type=str)
     pl, result = rest_call('GET', f'processes/{processname}')
-    return render_template('processdetails.html', details=pl, sites_and_clusters=current_user.irods_env.get("sites_and_clusters", {}))
+    return render_template('processdetails.html', details=pl, sites_and_clusters=current_user.web_env.get("sites_and_clusters", {}))
 
 
 @bp.route('/update_project', methods=['GET', 'POST'])
@@ -662,7 +664,7 @@ def pg_details():
     all_reference_datasets = []
     connected_reference_datasets = []
     selected_process = datafield('process', 'NOT FOUND', Datatypes.TEXT)
-    list_of_lsf_queue_options = current_app.config.get('IRODS_ENVS', {}).get(current_user.environment, {}).get('lsf_queues', [])
+    list_of_lsf_queue_options = current_app.config.get('IRODS_ENVS', {}).get(current_user.env_tag, {}).get('lsf_queues', [])
     if selected_processref:
         sel_list = search(pl, lambda x: x.get('name'), selected_processref)
         selected_details  = sel_list[0] if sel_list else None

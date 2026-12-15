@@ -7,7 +7,7 @@ import os
 import shutil
 import logging
 import time
-from flask import Blueprint, render_template, redirect, request, url_for, flash, current_app
+from flask import Blueprint, render_template, redirect, request, url_for, flash
 from flask_login import current_user, login_required
 from idms.web.app.utils.datafield import datafield, Datatypes
 from idms.web.app.utils.projectdb_api import rest_call
@@ -18,7 +18,8 @@ import re
 from irods.models import Collection, CollectionMeta
 from irods.column import Criterion
 
-from idms.common.irods.irods_sessions import irods_manager
+
+from idms.common.irods.sessions import UserManager
 from idms.common.filesys.fs_irods import fs_irods
 
 from idms.common.constants.attribute_names import ( 
@@ -149,12 +150,12 @@ def unique_coll(base_coll :str, prefix :str =None, use_date :bool =False) -> str
         collname = os.path.join(base_coll, f'{fullprefix}')
         fullprefix = f'{fullprefix}_'
     i = 1
-    with irods_manager.session(current_user) as session:
-        while session.collections.exists(collname):
-            collname = os.path.join(base_coll, f'{fullprefix}{i:04}')
-            i += 1
-        logging.debug('upload/unique_coll(): mkdir "{}"'.format(collname))
-        fs_irods(session=session).mkdir(collname)
+    session = UserManager().user(current_user).session()
+    while session.collections.exists(collname):
+        collname = os.path.join(base_coll, f'{fullprefix}{i:04}')
+        i += 1
+    logging.debug('upload/unique_coll(): mkdir "{}"'.format(collname))
+    fs_irods(session=session).mkdir(collname)
     # TODO : add some metadata?
     return collname
 
@@ -174,27 +175,27 @@ def show_uploads():
 def pending_uploads():
     state = request.args.get('state', UploadType.Pending)
     pending = []
-    with irods_manager.session(current_user) as session:
-        query = session.query(Collection).filter( \
-            Criterion('=', Collection.owner_name, current_user.username)).filter( \
-            Criterion('=', CollectionMeta.name, ATTR_UPLOAD)).filter( \
-            Criterion('=', CollectionMeta.value, state))
-        for c in query:
-            coll = c[Collection.name]
-            projectID = cached_iqry.qcollmetaval(coll, f'{ATTR_UPLOADSETTINGS}projectID', default='')
-            name = cached_iqry.qcollmetaval(coll, ATTR_UPLOADNAME, default=coll)
-            name_url = url_for('upload.upload_settings', coll=coll)
-            if state == UploadType.Pending:
-                namestr = f'<a href="{ name_url }">{name}</a>'
-            else:
-                namestr = name
+    session = UserManager().user(current_user).session()
+    query = session.query(Collection).filter( \
+        Criterion('=', Collection.owner_name, current_user.username)).filter( \
+        Criterion('=', CollectionMeta.name, ATTR_UPLOAD)).filter( \
+        Criterion('=', CollectionMeta.value, state))
+    for c in query:
+        coll = c[Collection.name]
+        projectID = cached_iqry.qcollmetaval(coll, f'{ATTR_UPLOADSETTINGS}projectID', default='')
+        name = cached_iqry.qcollmetaval(coll, ATTR_UPLOADNAME, default=coll)
+        name_url = url_for('upload.upload_settings', coll=coll)
+        if state == UploadType.Pending:
+            namestr = f'<a href="{ name_url }">{name}</a>'
+        else:
+            namestr = name
 
-            pending.append(
-                { 'name': namestr,
-                'collection':  datafield('collection', coll, Datatypes.IRODS_COLLECTION).htmlstring,
-                'projectID': datafield('project', projectID, Datatypes.PROJECTID).htmlstring
-                }
-            )
+        pending.append(
+            { 'name': namestr,
+            'collection':  datafield('collection', coll, Datatypes.IRODS_COLLECTION).htmlstring,
+            'projectID': datafield('project', projectID, Datatypes.PROJECTID).htmlstring
+            }
+        )
     response = {
         'rows': pending
     }
@@ -224,10 +225,10 @@ def upload_settings():
 
         # Check if project changed
         if not cached_iqry.qcollmetaval(coll, ATTR_UPLOADSETTINGS + 'projectID') == projectID:
-            with irods_manager.session(current_user) as session:
-                all_upload_ns = [ns for ns in get_all_namespaces(session, coll) if ns.intended_use == INTENDED_USE.MANUAL_UPLOAD]
-                for ns in all_upload_ns :
-                    remove_json_from_object(session, coll, ns.identifier)
+            session = UserManager().user(current_user).session()
+            all_upload_ns = [ns for ns in get_all_namespaces(session, coll) if ns.intended_use == INTENDED_USE.MANUAL_UPLOAD]
+            for ns in all_upload_ns :
+                remove_json_from_object(session, coll, ns.identifier)
         collection_name = data.get('collection')
         valid, invalid_chars = validate_collection_name(collection_name)
         if not valid:
@@ -286,11 +287,11 @@ def upload_data():
             fullPath = f.filename
         filename = os.path.join(coll, fullPath)
         filepath = os.path.dirname(filename)
-        with irods_manager.session(current_user, active_timeout=current_app.config.get('UPLOAD_TIMEOUT')) as session:
-            if not fs_irods(session=session).folderexists(filepath):
-                fs_irods(session=session).mkdir(filepath)
-            with fs_irods(session=session).open(filename, 'w') as d:
-                shutil.copyfileobj(f, d)
+        session = UserManager().user(current_user).session() # TODO reintroduce active_timeout, not in this call, but during user init (in the envs maybe?)
+        if not fs_irods(session=session).folderexists(filepath):
+            fs_irods(session=session).mkdir(filepath)
+        with fs_irods(session=session).open(filename, 'w') as d:
+            shutil.copyfileobj(f, d)
         cached_iqry.invalidate(coll)
         return 'OK'
 
@@ -301,19 +302,19 @@ def upload_actions():
     if action == 'finalize':
         # show error message when no metadata schema was fileld out
         # TODO: we want to mark specific schemata as required on a per project base
-        with irods_manager.session(current_user) as session:
-            all_upload_ns = [ns for ns in get_all_namespaces( session, coll ) if ns.intended_use == INTENDED_USE.MANUAL_UPLOAD]
-            if len(all_upload_ns) == 0:
-                flash('No metadata was added to dataset yet.', 'error')
-                return redirect(url_for('upload.upload_meta', coll=coll))
+        session = UserManager().user(current_user).session()
+        all_upload_ns = [ns for ns in get_all_namespaces( session, coll ) if ns.intended_use == INTENDED_USE.MANUAL_UPLOAD]
+        if len(all_upload_ns) == 0:
+            flash('No metadata was added to dataset yet.', 'error')
+            return redirect(url_for('upload.upload_meta', coll=coll))
         cached_iqry.scollmetaval(coll, ATTR_UPLOAD, UploadType.Ready)
         return redirect(url_for('upload.show_uploads'))
     elif action == 'cancel':
         if not coll.startswith( os.path.join( '/', current_user.irods_zone, 'home', current_user.username ) ):
             flash('Unauthorized action!', 'error')
             return redirect(url_for('upload.show_uploads'))
-        with irods_manager.session(current_user) as session:
-            fs_irods(session=session).rmdir(coll, recurse=True, force=True)
+        session = UserManager().user(current_user).session()
+        fs_irods(session=session).rmdir(coll, recurse=True, force=True)
         return redirect(url_for('upload.show_uploads'))
     flash(f'Unknown request: {action}', 'error')
     return redirect(url_for('upload.upload_settings', coll=coll))
@@ -326,27 +327,27 @@ def new_upload():
     unique = False
     while not unique:
         name = randomname.get_name()
-        with irods_manager.session(current_user) as session:
-            q = session.query(CollectionMeta.value).filter(\
-                Criterion('=', CollectionMeta.name, ATTR_UPLOADNAME)).filter(\
-                Criterion('=', CollectionMeta.value, name))
-            unique = q.execute().length == 0
+        session = UserManager().user(current_user).session()
+        q = session.query(CollectionMeta.value).filter(\
+            Criterion('=', CollectionMeta.name, ATTR_UPLOADNAME)).filter(\
+            Criterion('=', CollectionMeta.value, name))
+        unique = q.execute().length == 0
 
     # Now generate a collection for the upload
     coll = unique_coll(os.path.join('/', current_user.irods_zone, 'home', current_user.username), prefix=name)
-    with irods_manager.session(current_user) as session:
-        collobj = session.collections.get(coll)
-        get_or_set_uid(collobj)
-        cached_iqry.scollmetaval(coll, ATTR_UPLOADNAME, name)
-        cached_iqry.scollmetaval(coll, ATTR_UPLOAD, UploadType.Pending)
-        if (parent := request.args.get('parent')) is not None:
-            cached_iqry.scollmetaval(coll, ATTR_UPLOADPARENT, parent)
-            projectID = cached_iqry.qcollmetaval(parent, ATTR_PROJECTID)
-            if projectID:
-                cached_iqry.scollmetaval(coll, f'{ATTR_UPLOADSETTINGS}projectID', projectID)
-                suggested_name = collection_basename(parent)
-                if suggested_name:
-                    cached_iqry.scollmetaval(coll, f'{ATTR_UPLOADSETTINGS}collection', suggested_name)
+    session = UserManager().user(current_user).session()
+    collobj = session.collections.get(coll)
+    get_or_set_uid(collobj)
+    cached_iqry.scollmetaval(coll, ATTR_UPLOADNAME, name)
+    cached_iqry.scollmetaval(coll, ATTR_UPLOAD, UploadType.Pending)
+    if (parent := request.args.get('parent')) is not None:
+        cached_iqry.scollmetaval(coll, ATTR_UPLOADPARENT, parent)
+        projectID = cached_iqry.qcollmetaval(parent, ATTR_PROJECTID)
+        if projectID:
+            cached_iqry.scollmetaval(coll, f'{ATTR_UPLOADSETTINGS}projectID', projectID)
+            suggested_name = collection_basename(parent)
+            if suggested_name:
+                cached_iqry.scollmetaval(coll, f'{ATTR_UPLOADSETTINGS}collection', suggested_name)
 
     return redirect(url_for('upload.upload_settings', coll=coll ))
 

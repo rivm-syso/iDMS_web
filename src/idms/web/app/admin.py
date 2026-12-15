@@ -17,7 +17,7 @@ from irods.column import Criterion
 from irods.query import SpecificQuery
 from idms.common.irods.irods_helper import getmetaitem, get_or_set_uid
 from idms.web.app.utils.datafield import datafield, Datatypes
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 from idms.web.app.config.displayfields import RESOURCE_PROPS
 from idms.web.app.utils.auth import auth_endpoint
 from idms.common.constants.attribute_names import (
@@ -42,59 +42,59 @@ def query_issues():
     if not current_user.is_admin:
         return('<tr><td colspan=3>Access denied</td></tr>')
     data = ''
-    with irods_manager.session(current_user) as session:
-        query = SpecificQuery(session, alias='checksums_differ')
-        for result in query:
-            base, name = os.path.split(result[0])
-            data = '{}<tr><td colspan=5><a href="{}?path={}">{}</a></td></tr>'.format(data, url_for("collbrowser.collbrowser"), base, result[0])
-            q = session.query(DataObject.path,
-                                DataObject.resource_name,
-                                DataObject.size,
-                                DataObject.checksum).filter(
-                Criterion('=', Collection.name, base)).filter(
-                Criterion('=', DataObject.name, name))
-            for objfile in q:
-                data = '{}<tr><td></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(data,
-                                                                objfile[DataObject.path],
-                                                                objfile[DataObject.resource_name],
-                                                                objfile[DataObject.size],
-                                                                objfile[DataObject.checksum])
+    session = UserManager().user(current_user).session()
+    query = SpecificQuery(session, alias='checksums_differ')
+    for result in query:
+        base, name = os.path.split(result[0])
+        data = '{}<tr><td colspan=5><a href="{}?path={}">{}</a></td></tr>'.format(data, url_for("collbrowser.collbrowser"), base, result[0])
+        q = session.query(DataObject.path,
+                            DataObject.resource_name,
+                            DataObject.size,
+                            DataObject.checksum).filter(
+            Criterion('=', Collection.name, base)).filter(
+            Criterion('=', DataObject.name, name))
+        for objfile in q:
+            data = '{}<tr><td></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>'.format(data,
+                                                            objfile[DataObject.path],
+                                                            objfile[DataObject.resource_name],
+                                                            objfile[DataObject.size],
+                                                            objfile[DataObject.checksum])
     return data
 
 @bp.route('/_consistency')
 def data_consistency():
     # Handy to have the resource hosts in the table:
-    with irods_manager.session(current_user) as session:
-        query = session.query(Resource)
-        resources = { r[Resource.name]: r[Resource.location] for r in query }
-        query = session.query(Collection.name, CollectionMeta.name, CollectionMeta.value).filter(
-            Criterion('like', CollectionMeta.name, 'sys::consistency::%::errors'))
-        results = [
-            { 'collection': r[Collection.name],
-            'collink'   : datafield('collection', r[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring,
-            'resource'  : r[CollectionMeta.name].split('::')[2],
-            'location'  : resources.get(r[CollectionMeta.name].split('::')[2], 'UNKNOWN'),
-            'issues'    : r[CollectionMeta.value]
-            } for r in query ]
+    session = UserManager().user(current_user).session()
+    query = session.query(Resource)
+    resources = { r[Resource.name]: r[Resource.location] for r in query }
+    query = session.query(Collection.name, CollectionMeta.name, CollectionMeta.value).filter(
+        Criterion('like', CollectionMeta.name, 'sys::consistency::%::errors'))
+    results = [
+        { 'collection': r[Collection.name],
+        'collink'   : datafield('collection', r[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring,
+        'resource'  : r[CollectionMeta.name].split('::')[2],
+        'location'  : resources.get(r[CollectionMeta.name].split('::')[2], 'UNKNOWN'),
+        'issues'    : r[CollectionMeta.value]
+        } for r in query ]
     return jsonify(results)
 
 @bp.route('/_replstate')
 def data_replstate():
     """Get objects that have a replication state other than GOOD_REPLICA
     """
-    with irods_manager.session(current_user) as session:
-        results = []
-        for value in ('0', '2', '3', '4'):
-            query = session.query(Collection.name, DataObject.name, DataObject.replica_number).filter(
-                Criterion('=', DataObject.replica_status, value)
-            )
-            results += [
-                { 'path': os.path.join(r[Collection.name], r[DataObject.name]),
-                  'replica': r[DataObject.replica_number],
-                  'replstate': value,
-                  'replstate_name': DATA_REPL_STATUS.get(value, 'UNKNOWN_VALUE')
-                } for r in query
-            ]
+    session = UserManager().user(current_user).session()
+    results = []
+    for value in ('0', '2', '3', '4'):
+        query = session.query(Collection.name, DataObject.name, DataObject.replica_number).filter(
+            Criterion('=', DataObject.replica_status, value)
+        )
+        results += [
+            { 'path': os.path.join(r[Collection.name], r[DataObject.name]),
+              'replica': r[DataObject.replica_number],
+              'replstate': value,
+              'replstate_name': DATA_REPL_STATUS.get(value, 'UNKNOWN_VALUE')
+            } for r in query
+        ]
     return jsonify(results)
 
 @bp.route('/_condetails', methods=["GET"])
@@ -110,24 +110,24 @@ def consistency_details():
     data = []
     if collection:
         for criterium in criteria:
-            with irods_manager.session(current_user) as session:
-                q = session.query(Collection.name, DataObject.name, DataObject.path, DataObject.replica_number, DataObjectMeta).filter(criterium).filter(
-                    Criterion('like', DataObjectMeta.name, f'{attr}%')).filter(
-                    Criterion('=', DataObject.resource_name, resource)
-                    )
-                for r in q:
-                    # Try to add only replicas that have the error
-                    attr_split = r[DataObjectMeta.name].split('::')
-                    if len(attr_split) == 4:
-                        replica_number = int(attr_split[3])
-                        if r[DataObject.replica_number] != replica_number:
-                            continue
-                        data.append({
-                            'dataobject': os.path.relpath(os.path.join(r[Collection.name], r[DataObject.name]), start=collection),
-                            'path': r[DataObject.path],
-                            'error': r[DataObjectMeta.value],
-                            'replica_number': r[DataObject.replica_number]
-                        })
+            session = UserManager().user(current_user).session()
+            q = session.query(Collection.name, DataObject.name, DataObject.path, DataObject.replica_number, DataObjectMeta).filter(criterium).filter(
+                Criterion('like', DataObjectMeta.name, f'{attr}%')).filter(
+                Criterion('=', DataObject.resource_name, resource)
+                )
+            for r in q:
+                # Try to add only replicas that have the error
+                attr_split = r[DataObjectMeta.name].split('::')
+                if len(attr_split) == 4:
+                    replica_number = int(attr_split[3])
+                    if r[DataObject.replica_number] != replica_number:
+                        continue
+                    data.append({
+                        'dataobject': os.path.relpath(os.path.join(r[Collection.name], r[DataObject.name]), start=collection),
+                        'path': r[DataObject.path],
+                        'error': r[DataObjectMeta.value],
+                        'replica_number': r[DataObject.replica_number]
+                    })
 
     columns = [
         { "field": "dataobject", "title": "DataObject", "sortable": True },
@@ -158,52 +158,52 @@ def archive_action():
     requestdata = request.form.to_dict()
     action = requestdata.get('action')
     collection = requestdata.get('collection')
-    with irods_manager.session(current_user) as session:
-        try:
-            collobj = session.collections.get(collection)
-        except irods.exception.CollectionDoesNotExist:
-            return jsonify({'message': 'Collection does not exist'})
-        if action == 'remove_archive':
-            state =  getmetaitem(collobj, ATTR_ARCHIVE_STATE)
-            if state is None:
-                return jsonify({'message': 'Cannot modify collection with unknown state'})
-            if state.count('1')<2: # Dont remove archive if no other copy is present
-                return jsonify({'message': 'Cannot remove last data copy in collection'})
-            for attr in (ATTR_ARCHIVE_TARFILE, ATTR_ARCHIVE_MANIFESTFILE):
-                filename = getmetaitem(collobj, attr)
-                if filename and cached_iqry.qpathobjecttype(filename) == 'dataobject':
-                    session.data_objects.unlink(filename)
-                    collobj.metadata.remove(iRODSMeta(attr, filename))
-        if action in ('clear_status', 'remove_archive') :
-            for attr in (ATTR_ARCHIVE_STATUS, ATTR_ARCHIVE_STATUSMSG, ATTR_ARCHIVE_LASTCHECK):
-                val = getmetaitem(collobj, attr)
-                if val:
-                    collobj.metadata.remove(iRODSMeta(attr, val))
+    session = UserManager().user(current_user).session()
+    try:
+        collobj = session.collections.get(collection)
+    except irods.exception.CollectionDoesNotExist:
+        return jsonify({'message': 'Collection does not exist'})
+    if action == 'remove_archive':
+        state =  getmetaitem(collobj, ATTR_ARCHIVE_STATE)
+        if state is None:
+            return jsonify({'message': 'Cannot modify collection with unknown state'})
+        if state.count('1')<2: # Dont remove archive if no other copy is present
+            return jsonify({'message': 'Cannot remove last data copy in collection'})
+        for attr in (ATTR_ARCHIVE_TARFILE, ATTR_ARCHIVE_MANIFESTFILE):
+            filename = getmetaitem(collobj, attr)
+            if filename and cached_iqry.qpathobjecttype(filename) == 'dataobject':
+                session.data_objects.unlink(filename)
+                collobj.metadata.remove(iRODSMeta(attr, filename))
+    if action in ('clear_status', 'remove_archive') :
+        for attr in (ATTR_ARCHIVE_STATUS, ATTR_ARCHIVE_STATUSMSG, ATTR_ARCHIVE_LASTCHECK):
+            val = getmetaitem(collobj, attr)
+            if val:
+                collobj.metadata.remove(iRODSMeta(attr, val))
     return jsonify({'status':'ok'})
 
 @bp.route('_archissue', methods=['GET'])
 @auth_endpoint
 def archive_issues():
     # Get issue collections
-    with irods_manager.session(current_user) as session:
-        query = session.query(Collection.name, CollectionMeta.value).filter(
-            Criterion('=', CollectionMeta.name, ATTR_ARCHIVE_STATUS)).filter(
-            Criterion('!=', CollectionMeta.value, 'OK'))
-        items = []
-        for result in query:
-            statusmsg = ""
-            coll = session.collections.get(result[Collection.name])
-            statusmsg = getmetaitem(coll, ATTR_ARCHIVE_STATUSMSG, default="")
-            allow_remove = False
-            state = getmetaitem(coll, ATTR_ARCHIVE_STATE)
-            if state and state.count('1')>1:
-                allow_remove = True
-            items.append({
-                'collection': datafield('Collection', result[Collection.name], Datatypes.IRODS_COLLECTION),
-                'status': result[CollectionMeta.value],
-                'statusmsg': statusmsg,
-                'allow_remove': allow_remove
-            })
+    session = UserManager().user(current_user).session()
+    query = session.query(Collection.name, CollectionMeta.value).filter(
+        Criterion('=', CollectionMeta.name, ATTR_ARCHIVE_STATUS)).filter(
+        Criterion('!=', CollectionMeta.value, 'OK'))
+    items = []
+    for result in query:
+        statusmsg = ""
+        coll = session.collections.get(result[Collection.name])
+        statusmsg = getmetaitem(coll, ATTR_ARCHIVE_STATUSMSG, default="")
+        allow_remove = False
+        state = getmetaitem(coll, ATTR_ARCHIVE_STATE)
+        if state and state.count('1')>1:
+            allow_remove = True
+        items.append({
+            'collection': datafield('Collection', result[Collection.name], Datatypes.IRODS_COLLECTION),
+            'status': result[CollectionMeta.value],
+            'statusmsg': statusmsg,
+            'allow_remove': allow_remove
+        })
     return render_template('archive_issues.html', items=items)
 
 
@@ -213,27 +213,27 @@ def admin():
     if not current_user.is_admin:
         return render_template('denied.html')
     queues = {}
-    with irods_manager.session(current_user) as session:
-        for q in ACTIVE_RUNSHEET_STATES:
-            enabled = True
-            path = f'/{current_user.irods_zone}/system/runsheet'
-            metaquery = session.query(CollectionMeta.value).filter(
-                Criterion('=', Collection.name, path)).filter(
-                Criterion('=', CollectionMeta.name, f'sys::enable::{q}'))
-            for meta in metaquery:
-                enabled = meta[CollectionMeta.value] == 'true'
-            if q == 'incoming':
-                items = session.query(DataObject.id).filter(\
-                    Criterion('=', Collection.name, '/rivmZone/system/runsheet/processing')).filter(\
-                    Criterion('=', DataObjectMeta.name, 'sys::runsheet::state')).filter(\
-                    Criterion('=', DataObjectMeta.value, q)).count(DataObject.id)
-                count  = items.execute()[0][DataObject.id]
-            else:
-                items = session.query(Collection.id).filter(\
-                    Criterion('=', CollectionMeta.name, 'sys::runsheet::state')).filter(\
-                    Criterion('=', CollectionMeta.value, q)).count(Collection.id)
-                count  = items.execute()[0][Collection.id]
-            queues[q] = {'enabled': enabled, 'count': count}
+    session = UserManager().user(current_user).session()
+    for q in ACTIVE_RUNSHEET_STATES:
+        enabled = True
+        path = f'/{current_user.irods_zone}/system/runsheet'
+        metaquery = session.query(CollectionMeta.value).filter(
+            Criterion('=', Collection.name, path)).filter(
+            Criterion('=', CollectionMeta.name, f'sys::enable::{q}'))
+        for meta in metaquery:
+            enabled = meta[CollectionMeta.value] == 'true'
+        if q == 'incoming':
+            items = session.query(DataObject.id).filter(\
+                Criterion('=', Collection.name, '/rivmZone/system/runsheet/processing')).filter(\
+                Criterion('=', DataObjectMeta.name, 'sys::runsheet::state')).filter(\
+                Criterion('=', DataObjectMeta.value, q)).count(DataObject.id)
+            count  = items.execute()[0][DataObject.id]
+        else:
+            items = session.query(Collection.id).filter(\
+                Criterion('=', CollectionMeta.name, 'sys::runsheet::state')).filter(\
+                Criterion('=', CollectionMeta.value, q)).count(Collection.id)
+            count  = items.execute()[0][Collection.id]
+        queues[q] = {'enabled': enabled, 'count': count}
     return render_template('queues.html', queues=queues)
 
 @bp.route('/resource_data')
@@ -243,27 +243,27 @@ def resource_data_cached():
     
 def resource_data():
     resources =  {}    
-    with irods_manager.session(current_user) as session:
-        q = session.query(Resource.name)
-        for r in q:
-            resources[r[Resource.name]] = {}
-            resource = session.resources.get(r[Resource.name])
-            metadata = resource.metadata.items()
-            metanames = [ m.name for m in metadata ]
-            for property in RESOURCE_PROPS:
-                meta_name = RESOURCE_PROPS[property].get('meta')
-                if meta_name:
-                    if meta_name in metanames:
-                        irods_meta = resource.metadata.get_one(meta_name)
-                        if RESOURCE_PROPS[property].get('unit', False):
-                            value = irods_meta.units
-                        else:
-                            value = irods_meta.value
-                        factor = RESOURCE_PROPS[property].get('factor')
-                        if factor:
-                            resources[r[Resource.name]][property] = float(value) / factor
-                        else:
-                            resources[r[Resource.name]][property] = value
+    session = UserManager().user(current_user).session()
+    q = session.query(Resource.name)
+    for r in q:
+        resources[r[Resource.name]] = {}
+        resource = session.resources.get(r[Resource.name])
+        metadata = resource.metadata.items()
+        metanames = [ m.name for m in metadata ]
+        for property in RESOURCE_PROPS:
+            meta_name = RESOURCE_PROPS[property].get('meta')
+            if meta_name:
+                if meta_name in metanames:
+                    irods_meta = resource.metadata.get_one(meta_name)
+                    if RESOURCE_PROPS[property].get('unit', False):
+                        value = irods_meta.units
+                    else:
+                        value = irods_meta.value
+                    factor = RESOURCE_PROPS[property].get('factor')
+                    if factor:
+                        resources[r[Resource.name]][property] = float(value) / factor
+                    else:
+                        resources[r[Resource.name]][property] = value
     return resources
     
 
@@ -276,39 +276,39 @@ def resources():
 @bp.route('/_update_resources', methods=['POST'])
 @auth_endpoint
 def update_resources():
-    with irods_manager.session(current_user) as session:
-        data = request.form.to_dict()
-        # Create a dict of the form data
-        new_settings = {}
-        for d in data:
-            resource, attr = d.split('__')
-            value = data[d]
-            if not resource in new_settings:
-                new_settings[resource] = {}
-            new_settings[resource][attr] = value
-        for resource in new_settings:
-            res_obj = session.resources.get(resource)
-            for property in RESOURCE_PROPS:
-                meta_name = RESOURCE_PROPS[property]['meta']
-                if property in new_settings[resource]:
-                    if new_settings[resource][property]:
-                        try:
-                            current_meta = res_obj.metadata.get_one(meta_name)
-                        except KeyError:
-                            current_meta = iRODSMeta(meta_name, '')
-                        new_meta = iRODSMeta(meta_name, current_meta.value, current_meta.units)
-                        new_value = new_settings[resource][property]
-                        if RESOURCE_PROPS[property].get('factor'):
-                            new_value = str(int(float(new_value) * RESOURCE_PROPS[property].get('factor') // 1))
-                        if RESOURCE_PROPS[property].get('unit', False):
-                            new_meta.units = new_value
-                        else:
-                            new_meta.value = new_value
-                        res_obj.metadata[meta_name] = new_meta
-                elif RESOURCE_PROPS[property].get('type') == 'bool':
-                    res_obj.metadata[meta_name] = iRODSMeta(meta_name, 'false')
-                else:
-                    del res_obj.metadata[meta_name]
+    session = UserManager().user(current_user).session()
+    data = request.form.to_dict()
+    # Create a dict of the form data
+    new_settings = {}
+    for d in data:
+        resource, attr = d.split('__')
+        value = data[d]
+        if not resource in new_settings:
+            new_settings[resource] = {}
+        new_settings[resource][attr] = value
+    for resource in new_settings:
+        res_obj = session.resources.get(resource)
+        for property in RESOURCE_PROPS:
+            meta_name = RESOURCE_PROPS[property]['meta']
+            if property in new_settings[resource]:
+                if new_settings[resource][property]:
+                    try:
+                        current_meta = res_obj.metadata.get_one(meta_name)
+                    except KeyError:
+                        current_meta = iRODSMeta(meta_name, '')
+                    new_meta = iRODSMeta(meta_name, current_meta.value, current_meta.units)
+                    new_value = new_settings[resource][property]
+                    if RESOURCE_PROPS[property].get('factor'):
+                        new_value = str(int(float(new_value) * RESOURCE_PROPS[property].get('factor') // 1))
+                    if RESOURCE_PROPS[property].get('unit', False):
+                        new_meta.units = new_value
+                    else:
+                        new_meta.value = new_value
+                    res_obj.metadata[meta_name] = new_meta
+            elif RESOURCE_PROPS[property].get('type') == 'bool':
+                res_obj.metadata[meta_name] = iRODSMeta(meta_name, 'false')
+            else:
+                del res_obj.metadata[meta_name]
 
     return redirect(url_for('admin.resources'))
 
@@ -323,9 +323,9 @@ def modify():
         value = 'true' if action == 'enable' else 'false'
         new_meta = iRODSMeta(f'sys::enable::{queue}', value)
         coll = os.path.join('/', current_user.irods_zone, 'system/runsheet')
-        with irods_manager.session(current_user) as session:
-            collobj = session.collections.get(coll)
-            collobj.metadata[new_meta.name] = new_meta
+        session = UserManager().user(current_user).session()
+        collobj = session.collections.get(coll)
+        collobj.metadata[new_meta.name] = new_meta
 
     return redirect(url_for('admin.admin'))
 
@@ -345,24 +345,24 @@ def pending_tiering_page():
 @bp.route('/tiering/_pending')
 def pending_tiering_ops():
     result = []
-    with irods_manager.session(current_user) as session:
-        q = session.query(Collection.name, CollectionMeta.value).filter( \
-            Criterion('=', CollectionMeta.name, ATTR_ARCHIVE_STATE))
-        states = { r[Collection.name]: r[CollectionMeta.value] for r in q}
-        q = session.query(Collection.name, CollectionMeta.value).filter( \
-            Criterion('=', CollectionMeta.name, ATTR_ARCHIVE_DESIREDSTATE))
-        desired_states = { r[Collection.name]: r[CollectionMeta.value] for r in q}
-        for coll, state in states.items():
-            if state != ( desired_state := desired_states.get(coll)):
-                try:
-                    status = session.collections.get(coll).metadata.get_one(ATTR_ARCHIVE_STATUS).value
-                except KeyError:
-                    status = 'OK'
-                result.append(
-                    { 'collection': datafield('Collection', coll, Datatypes.IRODS_COLLECTION).htmlstring,
-                    'state': state,
-                    'desired_state': desired_state,
-                    'status': status })
+    session = UserManager().user(current_user).session()
+    q = session.query(Collection.name, CollectionMeta.value).filter( \
+        Criterion('=', CollectionMeta.name, ATTR_ARCHIVE_STATE))
+    states = { r[Collection.name]: r[CollectionMeta.value] for r in q}
+    q = session.query(Collection.name, CollectionMeta.value).filter( \
+        Criterion('=', CollectionMeta.name, ATTR_ARCHIVE_DESIREDSTATE))
+    desired_states = { r[Collection.name]: r[CollectionMeta.value] for r in q}
+    for coll, state in states.items():
+        if state != ( desired_state := desired_states.get(coll)):
+            try:
+                status = session.collections.get(coll).metadata.get_one(ATTR_ARCHIVE_STATUS).value
+            except KeyError:
+                status = 'OK'
+            result.append(
+                { 'collection': datafield('Collection', coll, Datatypes.IRODS_COLLECTION).htmlstring,
+                'state': state,
+                'desired_state': desired_state,
+                'status': status })
     return jsonify(result)
 
 
@@ -380,19 +380,19 @@ def active_tiering_page():
 @bp.route('/tiering/_active')
 def active_tiering_ops():
     result = []
-    with irods_manager.session(current_user) as session:
-        q = session.query(RuleExec.name)
-        rules = [ r[RuleExec.name] for r in q if 'collection_tiering' in r[RuleExec.name] ]
-        colls = { c.split("'")[1]: "" for c in rules }
-        for coll in colls:
-            m = session.collections.get(coll).metadata
-            desired_state = m.get_one(ATTR_ARCHIVE_DESIREDSTATE).value
-            state = m.get_one(ATTR_ARCHIVE_STATE).value
-            result.append({
-                'collection': datafield('Collection', coll, Datatypes.IRODS_COLLECTION).htmlstring,
-                'state': state,
-                'desired_state': desired_state
-            })
+    session = UserManager().user(current_user).session()
+    q = session.query(RuleExec.name)
+    rules = [ r[RuleExec.name] for r in q if 'collection_tiering' in r[RuleExec.name] ]
+    colls = { c.split("'")[1]: "" for c in rules }
+    for coll in colls:
+        m = session.collections.get(coll).metadata
+        desired_state = m.get_one(ATTR_ARCHIVE_DESIREDSTATE).value
+        state = m.get_one(ATTR_ARCHIVE_STATE).value
+        result.append({
+            'collection': datafield('Collection', coll, Datatypes.IRODS_COLLECTION).htmlstring,
+            'state': state,
+            'desired_state': desired_state
+        })
     return jsonify(result)
 
 @bp.route('/accounting', methods = ["GET"])
@@ -455,9 +455,9 @@ def collection_actions():
         cached_iqry.rmallcollmetaattr(collection, ATTR_ARCHIVE_LASTCHECK)
         cached_iqry.rmallcollmetaattr(collection, ATTR_ARCHIVE_LASTRUN)
     if action == 'make-dataset':
-        with irods_manager.session(current_user) as session:
-            collobj = session.collections.get(collection)
-            get_or_set_uid(collobj)
+        session = UserManager().user(current_user).session()
+        collobj = session.collections.get(collection)
+        get_or_set_uid(collobj)
     # Add a short delay, otherwise the removed metadata will still be visible
     time.sleep(0.2)
     return { "Result": "OK" }

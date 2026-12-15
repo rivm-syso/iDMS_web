@@ -8,10 +8,11 @@ Created on Tue Nov 19 15:23:56 2019
 
 from flask import Blueprint, render_template, request
 from flask_login import current_user, login_required
-
-from idms.common.irods.irods_sessions import irods_manager
 from idms.common.filesys import fs_irods
+from idms.common.irods.sessions import UserManager
+
 from idms.web.app.collbrowser import contents_changed
+
 from .utils import cached_iqry as iqry
 
 bp = Blueprint('userinfo', __name__, url_prefix='/userinfo')
@@ -47,17 +48,17 @@ def usersetting():
             return {'result': 'OK'}, 200
 
 def userinfo(user):
-    with irods_manager.session(current_user) as session:
-        userinfo = session.users.get(user)
-        input_meta = { x.name: x.value for x in userinfo.metadata.items()}
+    session = UserManager().user(current_user).session()
+    userinfo = session.users.get(user)
+    input_meta = { x.name: x.value for x in userinfo.metadata.items()}
     return(input_meta)
 
 
 def groupinfo(group):
     ginfo={}
     try:
-        with irods_manager.session(current_user) as session:
-            gobj = session.user_groups.get(group)
+        session = UserManager().user(current_user).session()
+        gobj = session.user_groups.get(group)
     except:
         ginfo["None"] = {'sys::ad::mail': None, 'sys::ad::department': None}
         return(ginfo)
@@ -80,7 +81,7 @@ def groupdetails():
 
 def cluster_config():
     clusters = {}
-    for cluster, cluster_data in current_user.irods_env.get("sites_and_clusters", {}).get("clusters", {}).items():
+    for cluster, cluster_data in current_user.web_env.get("sites_and_clusters", {}).get("clusters", {}).items():
         homeColl = f"/{ current_user.irods_zone }/home/{current_user.username}"
         cluster_username_attr = ATTR_CLUSTER_USERNAME_TEMPLATE.format(cluster)
         cluster_sshkey_attr = ATTR_CLUSTER_SSHKEY_TEMPLATE.format(cluster)
@@ -112,14 +113,14 @@ def save_cluster_config():
     secretiObjFolder = f"/{ current_user.irods_zone }/home/{current_user.username}/.secret/"
     secretiObjName = f"/{ current_user.irods_zone }/home/{current_user.username}/.secret/{ cluster }_sshkey"
 
-    with irods_manager.session() as session:
-        try:
-            fs_irods(session=session).mkdir(secretiObjFolder)
-        except Exception as e:
-            pass
-        with fs_irods(session=session).open(secretiObjName, 'w') as iObj:
-            iObj.write(sshkey.encode('utf-8'))
-            contents_changed()
+    session = UserManager().user(current_user).session()
+    try:
+        fs_irods(session=session).mkdir(secretiObjFolder)
+    except Exception as e:
+        pass
+    with fs_irods(session=session).open(secretiObjName, 'w') as iObj:
+        iObj.write(sshkey.encode('utf-8'))
+        contents_changed()
 
     cluster_username_attr = ATTR_CLUSTER_USERNAME_TEMPLATE.format(cluster)
     cluster_sshkey_attr = ATTR_CLUSTER_SSHKEY_TEMPLATE.format(cluster)

@@ -8,11 +8,15 @@ Created on Tue Nov 12 14:33:10 2019
 import functools
 import logging
 import time
-
 from datetime import timedelta
-from flask import Blueprint, flash, render_template, redirect, request, url_for, current_app, jsonify
-from flask_login import login_user, logout_user, current_user
+
+from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, url_for
+from flask_login import current_user, login_user, logout_user
+from idms.common.irods.user import UserAuthFailure
+
+from idms.web.app.utils.appconfig import get_flask_config
 from idms.web.app.utils.webuser import WebUser
+
 from .. import messages
 
 bp = Blueprint('auth', __name__, url_prefix='/auth')
@@ -21,11 +25,19 @@ bp = Blueprint('auth', __name__, url_prefix='/auth')
 def login():
     if request.method == 'POST':
         requestdata = request.form.to_dict()
-        user = WebUser.from_login(username=requestdata['username'],
+        # env = current_app.config["IRODS_ENVS"][requestdata['environment']]
+        env_entry = get_flask_config()['IRODS_ENVS'][requestdata['environment']]
+        logging.info(f"ENVIRONMENT: {env_entry}")
+        try:
+            user = WebUser.login(username=requestdata['username'],
                     password=requestdata['password'],
-                    environment=requestdata['environment'])
-        if not user.validate_irods_session():
-            logging.info(f"User {user} failed to log in to {requestdata['environment']}")
+                    irods_config=env_entry["irods_config"],
+                    # \/ get passed onto WebUser creation
+                    web_env=env_entry["web_config"],
+                    env_tag=requestdata['environment'],
+                    )
+        except UserAuthFailure:
+            logging.info(f"User {requestdata['username']} failed to log in to {requestdata['environment']} ({env_entry})")
             flash('Login to the web interface failed', 'login')
             return redirect(url_for("auth.login"))
         logging.info(f"User {user} logged in to {requestdata['environment']}")
@@ -45,7 +57,7 @@ def login():
 @bp.route('/logout')
 def logout():
     if isinstance(current_user, WebUser):
-        logging.info(f"User {current_user.username} logged out of {current_user.environment} environment")
+        logging.info(f"User {current_user.username} logged out of {current_user.env_tag} environment")
         current_user.delete()
     # TODO Remie: remove iRODS sessions as well?
     logout_user()

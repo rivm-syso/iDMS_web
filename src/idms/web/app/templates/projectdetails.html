@@ -376,11 +376,11 @@ function update_process(sourceElem, destElem) {
       <h3>Current User info</h3>
       <table class="table">
         <tr><th>Attr</th><th>Value</th></tr>
-        <tr><td>environment</td><td>{{ current_user.environment }}</td></tr>
+        <tr><td>environment</td><td>{{ current_user.env_tag }}</td></tr>
         <tr><td>features</td><td>{{ formatvar(current_user.features) }}</td></tr>
         <tr><td>fullname</td><td>{{ current_user.fullname }}</td></tr>
         <tr><td>groups</td><td>{{ formatvar(current_user.groups()) }}</td></tr>
-        <tr><td>irods_env</td><td>{{ formatvar(current_user.irods_env) }}</td></tr>
+        <tr><td>irods_env</td><td>{{ formatvar(current_user.web_env) }}</td></tr>
         <tr><td>irods_server</td><td>{{ current_user.irods_server }}</td></tr>
         <tr><td>irods_zone</td><td>{{ current_user.irods_zone }}</td></tr>
         <tr><td>is_active</td><td>{{ current_user.is_active }}</td></tr>

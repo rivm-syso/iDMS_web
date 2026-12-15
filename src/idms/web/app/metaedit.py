@@ -1,11 +1,10 @@
-import os
 import json
 import logging
 from flask import render_template, Blueprint, request, jsonify, current_app
 from flask_login import current_user
 from idms.web.app.utils.projectdb_api import rest_call
 from idms.web.app.utils import cached_iqry
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 from idms.common.irods.irods_structured_metadata import (
     get_all_namespaces,
     get_json_from_collection,
@@ -15,6 +14,7 @@ from idms.common.irods.irods_structured_metadata import (
 from irods.models import CollectionMeta
 from irods.exception import CollectionDoesNotExist, DataObjectDoesNotExist
 from pathlib import Path
+import os
 
 
 from idms.common.constants.constants import (
@@ -82,16 +82,18 @@ def get_schemata(schema_collection):
 
     result = {}
     schema_collection_path = Path('/', current_user.irods_zone, schema_collection)
-    with irods_manager.session(current_user) as session:
-        while schema_collection_path != '/' and schema_collection_path != Path('/', current_user.irods_zone, schemaPaths('SCHEMATA_BASE_PATH')).parent:
-            try:
-                schema_coll = session.collections.get(str(schema_collection_path))
-                result.update(get_schemata_in_coll(schema_coll))
-            except CollectionDoesNotExist as e:
-                continue
-            finally:
-                # go up one level in the collection tree
-                schema_collection_path = schema_collection_path.parent
+
+    session = UserManager().user(current_user).session()
+        
+    while schema_collection_path != '/' and schema_collection_path != Path('/', current_user.irods_zone, schemaPaths('SCHEMATA_BASE_PATH')).parent: 
+        try:
+            schema_coll = session.collections.get(str(schema_collection_path))
+            result.update(get_schemata_in_coll(schema_coll))
+        except CollectionDoesNotExist as e:
+            continue
+        finally:
+            # go up one level in the collection tree
+            schema_collection_path = schema_collection_path.parent
     return result
 
 
@@ -147,20 +149,20 @@ def generate_display_schemata_and_namespaces():
 
     # Retrieve all the namespaces in use on this collection that have a schema associated!
     # It's possible we will filter here by type/use_case later
-    with irods_manager.session(current_user) as session:
-        # we could also add disabled namespaces: https://examples.bootstrap-table.com/#column-options/checkbox-disabled.html#view-html
+    session = UserManager().user(current_user).session()
+    # we could also add disabled namespaces: https://examples.bootstrap-table.com/#column-options/checkbox-disabled.html#view-html
 
-        # Namespaces have unique identifiers, so this will just convert the list into a dict=
-        # We need either ALL namespaces with a schemapath OR those with schemapath AND the correct type
-        usable_namespaces = {
-            ns.identifier: ns
-            for ns in get_all_namespaces(session, values_collection)
-            if ns.schemapath # no schemapath: it's definitely not usable
-            and (
-                ( show_independent_namespaces and not ns.intended_use )  # namespace has no type and we want 'free' namespaces
-                or ( ns.intended_use == intended_use )  # or it has a type we want
-            )
-        }
+    # Namespaces have unique identifiers, so this will just convert the list into a dict=
+    # We need either ALL namespaces with a schemapath OR those with schemapath AND the correct type
+    usable_namespaces = {
+        ns.identifier: ns
+        for ns in get_all_namespaces(session, values_collection)
+        if ns.schemapath # no schemapath: it's definitely not usable
+        and (
+            ( show_independent_namespaces and not ns.intended_use )  # namespace has no type and we want 'free' namespaces
+            or ( ns.intended_use == intended_use )  # or it has a type we want
+        )
+    }
 
     all_namespaces_in_use = usable_namespaces.keys()
 
@@ -226,8 +228,8 @@ def store_metadata():
     if not (collection and schemapath and namespace):
         return jsonify({}), 500
     try:
-        with irods_manager.session(current_user) as session:
-                add_json_to_object(session, collection, data, namespace, schemapath=schemapath, intended_use=intended_use)
+        session = UserManager().user(current_user).session()
+        add_json_to_object(session, collection, data, namespace, schemapath=schemapath, intended_use=intended_use)
         return jsonify({'result': 'OK'}), 200
     except Exception as e:
         logging.error(f'Not allowed to edit this metadata: {e}')
@@ -249,8 +251,8 @@ def remove_namespace_from_collection():
         return jsonify({}), 500
 
     try:
-        with irods_manager.session(current_user) as session:
-            remove_json_from_object(session, collection, namespace)
+        session = UserManager().user(current_user).session()
+        remove_json_from_object(session, collection, namespace)
         return jsonify({ 'result': 'OK' }), 200
     except Exception as e:
         logging.error(f'Not allowed to remove schemata: {e}')
@@ -371,108 +373,108 @@ def get_schema_and_data():
     default_values_collection = request.args.get('default_values_collection')
     intended_use = request.args.get('intended_use')
 
-    with irods_manager.session(current_user) as session:
-        obj = session.data_objects.get(schemapath)
+    session = UserManager().user(current_user).session()
+    obj = session.data_objects.get(schemapath)
 
-        with obj.open('r') as f:
-            schema = f.read().decode('UTF-8')
+    with obj.open('r') as f:
+        schema = f.read().decode('UTF-8')
 
-            # the json schema is always provided and should be readable
-            try:
+        # the json schema is always provided and should be readable
+        try:
+            schema_json = json.loads(schema)
+        except json.JSONDecodeError as e:
+            logging.error(f"Invalid schema JSON: {schemapath}: {e}")
+            return jsonify({
+                'error': f'Invalid schema JSON: {schemapath.split('/')[-1]}. Fixing the JSON will enable you to add or edit metadata',
+                'details': str(e)
+            }), 400
+        except Exception as e:
+            logging.error(f"Error loading schema JSON: {schemapath}: {e}")
+            return jsonify({
+                'error': f'Error loading schema JSON: {schemapath.split('/')[-1]}',
+                'details': str(e)
+            }), 500
+
+        # Remove specific required constraints from specific schemata
+        # if metadata is inferred by other sys:: metadata fields, for example sys::dataset_id
+        metadata_infered = current_app.config.get('METADATA_INFERED', {})
+        for schemaname, keys in metadata_infered.items():
+            if schemapath.endswith(schemaname):
                 schema_json = json.loads(schema)
-            except json.JSONDecodeError as e:
-                logging.error(f"Invalid schema JSON: {schemapath}: {e}")
-                return jsonify({
-                    'error': f'Invalid schema JSON: {schemapath.split('/')[-1]}. Fixing the JSON will enable you to add or edit metadata',
-                    'details': str(e)
-                }), 400
-            except Exception as e:
-                logging.error(f"Error loading schema JSON: {schemapath}: {e}")
-                return jsonify({
-                    'error': f'Error loading schema JSON: {schemapath.split('/')[-1]}',
-                    'details': str(e)
-                }), 500
-
-            # Remove specific required constraints from specific schemata
-            # if metadata is inferred by other sys:: metadata fields, for example sys::dataset_id
-            metadata_infered = current_app.config.get('METADATA_INFERED', {})
-            for schemaname, keys in metadata_infered.items():
-                if schemapath.endswith(schemaname):
-                    schema_json = json.loads(schema)
-                    schema_json = remove_specific_constraints(
-                        schema_json, keys
-                    )
-                    schema = json.dumps(schema_json)
-
-            # Remove all required constraints for dataset default metadata
-            if intended_use == 'DATASET_DEFAULTS':
-                schema_json = json.loads(schema)
-                schema_json = remove_all_constraints(schema_json)
+                schema_json = remove_specific_constraints(
+                    schema_json, keys
+                )
                 schema = json.dumps(schema_json)
 
-        # Find UI schema, if provided (we test if it exists, it's optional)
-        #TODO: a namespace could also contain a path to its schema-ui-file?
-        ui_schemapath = (
-            os.path.dirname(schemapath)
-            + '/ui/ui_'
-            + os.path.basename(schemapath)
-        )
+        # Remove all required constraints for dataset default metadata
+        if intended_use == 'DATASET_DEFAULTS':
+            schema_json = json.loads(schema)
+            schema_json = remove_all_constraints(schema_json)
+            schema = json.dumps(schema_json)
 
-        # Validate the ui_schema if provided
-        try:
-            ui_obj = session.data_objects.get(ui_schemapath)
-            with ui_obj.open('r') as f:
-                ui_schema = f.read().decode('UTF-8')
-                ui_schema_json = json.loads(ui_schema)
-                ui_schema = json.dumps(ui_schema_json)
-        except json.JSONDecodeError as e:
-            logging.error(f"Invalid UI schema JSON: {ui_schemapath}: {e}")
-            return jsonify({
-                    'error': f'Invalid UI schema JSON: {ui_schemapath.split('/')[-1]}',
-                    'details': str(e)
-                }), 400
-        # ui schema is optional, so pass if collection or object is not in iRODS
-        except CollectionDoesNotExist as e:
-            logging.info(f'ui folder does not exist for {ui_schemapath}')
-            pass
-        except DataObjectDoesNotExist as e:
-            logging.info(f'ui json file does not exist for {ui_schemapath}')
-            pass
+    # Find UI schema, if provided (we test if it exists, it's optional)
+    #TODO: a namespace could also contain a path to its schema-ui-file?
+    ui_schemapath = (
+        os.path.dirname(schemapath)
+        + '/ui/ui_'
+        + os.path.basename(schemapath)
+    )
 
-        # We want to control the ui behaviour depending on whether default data is used
-        used_default_data = False
+    # Validate the ui_schema if provided
+    try:
+        ui_obj = session.data_objects.get(ui_schemapath)
+        with ui_obj.open('r') as f:
+            ui_schema = f.read().decode('UTF-8')
+            ui_schema_json = json.loads(ui_schema)
+            ui_schema = json.dumps(ui_schema_json)
+    except json.JSONDecodeError as e:
+        logging.error(f"Invalid UI schema JSON: {ui_schemapath}: {e}")
+        return jsonify({
+                'error': f'Invalid UI schema JSON: {ui_schemapath.split('/')[-1]}',
+                'details': str(e)
+            }), 400
+    # ui schema is optional, so pass if collection or object is not in iRODS
+    except CollectionDoesNotExist as e:
+        logging.info(f'ui folder does not exist for {ui_schemapath}')
+        pass
+    except DataObjectDoesNotExist as e:
+        logging.info(f'ui json file does not exist for {ui_schemapath}')
+        pass
 
-        # First check if any data is set
-        data = get_json_from_collection(session, values_collection, namespace) or {}
-        # If no data is set, try to find default data for this schema
-        if not data:
-            default_data = {}
+    # We want to control the ui behaviour depending on whether default data is used
+    used_default_data = False
 
-            # find default metadata from default values collection,
-            # The default values have to be in a namespace on the default_values_collection with intended_use "DATASET_DEFAULTS",
-            # and a matching namespace schema. If it doesn't exists we don't have default values.
-            if default_values_collection:
+    # First check if any data is set
+    data = get_json_from_collection(session, values_collection, namespace) or {}
+    # If no data is set, try to find default data for this schema
+    if not data:
+        default_data = {}
+
+        # find default metadata from default values collection,
+        # The default values have to be in a namespace on the default_values_collection with intended_use "DATASET_DEFAULTS",
+        # and a matching namespace schema. If it doesn't exists we don't have default values.
+        if default_values_collection:
+            default_values_namespace = next(
+                                        (ns for ns in get_all_namespaces(session, default_values_collection)
+                                                if ns.intended_use == "DATASET_DEFAULTS"
+                                                and ns.schemapath == schemapath)
+                                        , None)
+
+            # The default values for default metadata is the project metadata. This way users only have to fill in metadata once
+            if intended_use == 'DATASET_DEFAULTS':
                 default_values_namespace = next(
                                             (ns for ns in get_all_namespaces(session, default_values_collection)
-                                                    if ns.intended_use == "DATASET_DEFAULTS"
+                                                    if ns.intended_use == "PROJECT"
                                                     and ns.schemapath == schemapath)
                                             , None)
+                
+            if default_values_namespace:
+                default_data = get_json_from_collection(session, default_values_collection, default_values_namespace.identifier) or {}
 
-                # The default values for default metadata is the project metadata. This way users only have to fill in metadata once
-                if intended_use == 'DATASET_DEFAULTS':
-                    default_values_namespace = next(
-                                                (ns for ns in get_all_namespaces(session, default_values_collection)
-                                                        if ns.intended_use == "PROJECT"
-                                                        and ns.schemapath == schemapath)
-                                                , None)
-                    
-                if default_values_namespace:
-                    default_data = get_json_from_collection(session, default_values_collection, default_values_namespace.identifier) or {}
-
-            # Use default data in form
-            if default_data:
-                data = default_data
-                used_default_data = True
+        # Use default data in form
+        if default_data:
+            data = default_data
+            used_default_data = True
 
     return jsonify({
         'schema': schema,

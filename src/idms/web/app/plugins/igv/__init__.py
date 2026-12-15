@@ -4,7 +4,7 @@ import urllib.parse
 from flask import Blueprint, jsonify, render_template, request
 from flask_login import current_user
 from idms.common.filesys.fs_irods import fs_irods
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 
 from idms.web.app.plugin import BasePlugin
 
@@ -60,17 +60,17 @@ def find_index():
     filename, file_extension = os.path.splitext(path.lower())
     format = file_extension.strip(".")
     
-    with irods_manager.session(current_user) as session:
+    session = UserManager().user(current_user).session()
 
-        # Handle IGV extensions        
-        if format in INDEX_FORMATS:           
-            index_format = INDEX_FORMATS[format]
-            # Search for index files, both with and without the original extension
-            index_path = None
-            for index_path in [f'{path}.{index_format}', f'{os.path.splitext(path)[0]}.{index_format}']:
-                if fs_irods(session=session).fileexists(index_path):
-                    break
-            return {"exists": True, "index_path": index_path}
+    # Handle IGV extensions        
+    if format in INDEX_FORMATS:           
+        index_format = INDEX_FORMATS[format]
+        # Search for index files, both with and without the original extension
+        index_path = None
+        for index_path in [f'{path}.{index_format}', f'{os.path.splitext(path)[0]}.{index_format}']:
+            if fs_irods(session=session).fileexists(index_path):
+                break
+        return {"exists": True, "index_path": index_path}
 
     return {"exists": False, "index_path": None}
 

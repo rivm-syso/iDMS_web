@@ -6,7 +6,7 @@ import redis
 import secrets
 from pathlib import Path
 from flask import Flask, redirect, url_for, request
-from flask_login import LoginManager
+from flask_login import LoginManager, current_user
 from flask_session import Session
 from cachelib.file import FileSystemCache
 
@@ -22,7 +22,7 @@ from . import collbrowser, routes, jobs, messages
 from . import projects, admin, reports, userinfo, referencedatasets
 from . import upload, search, metaedit, irods_api
 from .utils.database import jobs_db, search_db
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 from idms.web.app.utils.encryption import generate_fernet_key_from_string
 from .branding import init_branding, get_branding
 from .plugin_manager import PluginManager
@@ -220,7 +220,9 @@ def errorhandlers(app):
     def handle_attribute_error(e):
         """Destroy session and redirect to login page."""
         logging.exception(f"AttributeError: {e}")
-        return redirect(url_for('auth.login', next=request.full_path))
+        if not current_user.is_authenticated:
+            return redirect(url_for('auth.login', next=request.full_path))
+        raise e
 
     @app.errorhandler(irods.exception.CAT_INVALID_USER)
     def invalid_user(e):
@@ -240,9 +242,7 @@ def is_uwsgi_master():
 def init_dbs(app):
     jobs_db.init_app(app)
     search_db.init_app(app)
-    irods_manager.init_app(app.config.get('IRODS_ENVS', {}),
-                            app.config.get('conn_refresh_time', 120),
-                            background_cleanup=not is_uwsgi_master())
+    UserManager().init_loop()
     if not app.config.get('DISABLE_PLUGINS', False):
         for f in app.plugin_manager.postfork_functions:
             logging.info(f'Running plugin postfork function {f.__qualname__}')
@@ -250,4 +250,4 @@ def init_dbs(app):
 
 def close_dbs():
     logging.debug('Closing dbs ...')
-    irods_manager.close()
+    UserManager().close()

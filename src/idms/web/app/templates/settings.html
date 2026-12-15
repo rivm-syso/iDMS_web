@@ -152,7 +152,7 @@ menuname='settings'
             </div>
             <div class="tab-pane fade" id="user-settings-tabs-cluster" role="tabpanel"
                 aria-labelledby="user-settings-tabs-cluster-tab">
-                {% for site in current_user.irods_env.get("sites_and_clusters",{}).get("sites", {}) %}
+                {% for site in current_user.web_env.get("sites_and_clusters",{}).get("sites", {}) %}
                 <div class="card mt-4">
                     <div class="card-header">
                         <h3 class="card-title">
@@ -160,7 +160,7 @@ menuname='settings'
                         </h3>
                     </div>
                     <div class="card-body">
-                        {% for cluster, cluster_dict in current_user.irods_env.get("sites_and_clusters", {}).get("clusters", {}).items() if cluster_dict["site"] == site %}
+                        {% for cluster, cluster_dict in current_user.web_env.get("sites_and_clusters", {}).get("clusters", {}).items() if cluster_dict["site"] == site %}
                         <a class="btn btn-light card-header d-flex justify-content-between align-items-center collapsable-content-button"
                             id="collapse-{{ cluster }}-btn" data-toggle="collapse" href="#collapse-{{ cluster }}" role="button" aria-expanded="true"
                             aria-controls="collapse-{{ cluster }}" style="cursor: pointer;">

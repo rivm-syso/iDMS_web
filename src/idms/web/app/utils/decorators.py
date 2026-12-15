@@ -1,14 +1,14 @@
 
 from functools import wraps
 from flask_login import current_user
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 
 
 def with_irods_session(f):
         @wraps(f)
         def decorated(*args, **kwargs):
             # Any function decorated like this will get the irods_session of the current user as first argument
-            with irods_manager.session(current_user) as session:
-                return f(session, *args, **kwargs)
+            session = UserManager().user(current_user).session()
+            return f(session, *args, **kwargs)
         return decorated
     

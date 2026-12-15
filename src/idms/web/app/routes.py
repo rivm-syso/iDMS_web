@@ -7,7 +7,7 @@ import subprocess
 from idms.web.app.utils.auth import auth_endpoint
 from idms.web.app.userinfo import cluster_config
 
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 from .features import FEATURES
 
 from .utils.flaskcache import cache
@@ -45,8 +45,8 @@ def about():
         from idms.web.app.config.commits_data import COMMITS
     except:
         COMMITS = []
-    with irods_manager.session(current_user) as session:
-        irods_version = '.'.join(map(str, session.server_version))
+    session = UserManager().user(current_user).session()
+    irods_version = '.'.join(map(str, session.server_version))
     return render_template('about.html', irods_version=irods_version, idms_web_history=COMMITS)
 
 
@@ -85,7 +85,7 @@ def restcall(rest_endpoint):
     if (hostname := current_app.config.get('API_HOST')) is None:
         hostname = current_user.irods_server
     url = 'http://{}/api/1.0/{}'.format(hostname, rest_endpoint)
-    auth = HTTPBasicAuth(current_user.username, current_user.password)
+    auth = HTTPBasicAuth(current_user.username, current_user.native_password)
     return_data = {}
     if request.method in REQUESTS_METHODS:
         response = REQUESTS_METHODS[request.method](url, auth=auth, json=data)

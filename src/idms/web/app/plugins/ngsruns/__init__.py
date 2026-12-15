@@ -129,10 +129,10 @@ class NGSRunsAlchemy:
         """Return session dictionary for given environment, current_user environment, or default_env."""
         if env is None:
             if (
-                hasattr(current_user, "environment")
-                and current_user.environment
+                hasattr(current_user, "env_tag")
+                and current_user.env_tag
             ):
-                env = current_user.environment
+                env = current_user.env_tag
             else:
                 env = self.default_env
         if env not in self._sessions:
@@ -333,7 +333,7 @@ def projects_in_run(run_id):
 
 def rest_call(request_type, endpoint, data={}):
     url = 'http://{}/api/1.0/{}'.format(current_user.irods_server, endpoint)
-    auth = HTTPBasicAuth(current_user.username, current_user.password)
+    auth = HTTPBasicAuth(current_user.username, current_user.native_password)
     return_data = {}
     if request_type in REQUESTS_METHODS:
         response = REQUESTS_METHODS[request_type](url, auth=auth, json=data)

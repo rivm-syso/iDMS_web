@@ -1,24 +1,24 @@
+from datetime import datetime, timezone
+
 from flask_login import current_user
+from idms.common.constants.attribute_names import ATTR_RUN_FINISHTIME, ATTR_RUN_STARTTIME, ATTR_RUNSHEET_PROCESSID
+from idms.common.irods.sessions import UserManager
+from irods.column import Criterion
+from irods.models import Collection, CollectionMeta
+
+from idms.web.app.utils import cached_iqry
+
 from .utils import flaskcache
 from .utils.projectdb_api import rest_call
-from idms.web.app.utils import cached_iqry
-from irods.models import Collection, CollectionMeta
-from irods.column import Criterion
-from datetime import datetime, timezone
-from idms.common.irods.irods_sessions import irods_manager
-from idms.common.constants.attribute_names import (
-    ATTR_RUNSHEET_PROCESSID,
-    ATTR_RUN_STARTTIME,
-    ATTR_RUN_FINISHTIME
-)
+
 
 @flaskcache.cache.memoize(timeout=3600, make_name=flaskcache.dep_zone)
 def all_collection_attr_value(attr):
-    with irods_manager.session(current_user) as session:
-        q = session.query(Collection.name, CollectionMeta.value).filter(
-            Criterion('=', CollectionMeta.name, attr)
-        )
-        return { c[Collection.name]: c[CollectionMeta.value] for c in q }    
+    session = UserManager().user(current_user).session()
+    q = session.query(Collection.name, CollectionMeta.value).filter(
+        Criterion('=', CollectionMeta.name, attr)
+    )
+    return { c[Collection.name]: c[CollectionMeta.value] for c in q }    
 
 def runspermonth(process_id):
     process_record, result = rest_call('GET', f'processes/{process_id}')

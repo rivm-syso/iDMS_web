@@ -4,7 +4,7 @@ from flask import Blueprint, request
 from flask_login import current_user
 from irods.models import User, UserMeta
 from irods.column import Criterion
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 from .utils.flaskcache import cache, key_zone
 
 bp = Blueprint('irods_api', __name__, url_prefix='/irods_api')
@@ -24,16 +24,16 @@ def usersearch():
     if len(query) < 3:
         return []
 
-    with irods_manager.session(current_user) as session:
-        q = session.query(User, UserMeta, case_sensitive=False).filter(
-            Criterion('like', User.name, f'%{query}%')
-        ).filter(Criterion('=', UserMeta.name, 'sys::ad::displayName'))
-        results_map = { u[User.name]: userrecord(u) for u in q }
+    session = UserManager().user(current_user).session()
+    q = session.query(User, UserMeta, case_sensitive=False).filter(
+        Criterion('like', User.name, f'%{query}%')
+    ).filter(Criterion('=', UserMeta.name, 'sys::ad::displayName'))
+    results_map = { u[User.name]: userrecord(u) for u in q }
 
-        q = session.query(User, UserMeta, case_sensitive=False).filter(
-            Criterion('like', UserMeta.value, f'%{query}%')
-        ).filter(Criterion('=', UserMeta.name, 'sys::ad::displayName'))
-        for u in q:
-            results_map[u[User.name]] = userrecord(u)
+    q = session.query(User, UserMeta, case_sensitive=False).filter(
+        Criterion('like', UserMeta.value, f'%{query}%')
+    ).filter(Criterion('=', UserMeta.name, 'sys::ad::displayName'))
+    for u in q:
+        results_map[u[User.name]] = userrecord(u)
 
-        return list(results_map.values())
+    return list(results_map.values())

@@ -15,9 +15,9 @@ from flask_login import current_user, login_required
 from graphviz import Digraph
 from idms.web.app.utils.datafield import datafield, Datatypes
 from idms.web.app.config.displayfields import PG_FIELDS, PG_JOB_FIELDS
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 from idms.common.filesys.fs_irods import fs_irods
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 from irods.column import Criterion
 from irods.exception import CAT_NO_ACCESS_PERMISSION, DataObjectDoesNotExist
 from irods.models import Collection, CollectionMeta
@@ -356,27 +356,27 @@ def jobdetails():
 @bp.route('alljoblogs')
 def all_job_logs():
     jobnaam = request.args.get('name', '', type=str)
-    with irods_manager.session(current_user) as session:
+    session = UserManager().user(current_user).session()
 
-        # the jobnaam is refering to metainfo on a collection
-        query = session.query(Collection.name, CollectionMeta).filter(
-                Criterion('=', CollectionMeta.name, ATTR_RUNSHEET_ID )).filter(
-                Criterion('=', CollectionMeta.value, f'{jobnaam}'))
-        # Find the job log file
-        results = query.get_results()
-        job = next(results)
-        runsheet = job[Collection.name]
-        q2 = session.query(CollectionMeta.name, CollectionMeta.value).filter( \
-                Criterion('=', Collection.name, runsheet ))
-        metadata = {meta[CollectionMeta.name] : meta[CollectionMeta.value] for meta in q2}
+    # the jobnaam is refering to metainfo on a collection
+    query = session.query(Collection.name, CollectionMeta).filter(
+            Criterion('=', CollectionMeta.name, ATTR_RUNSHEET_ID )).filter(
+            Criterion('=', CollectionMeta.value, f'{jobnaam}'))
+    # Find the job log file
+    results = query.get_results()
+    job = next(results)
+    runsheet = job[Collection.name]
+    q2 = session.query(CollectionMeta.name, CollectionMeta.value).filter( \
+            Criterion('=', Collection.name, runsheet ))
+    metadata = {meta[CollectionMeta.name] : meta[CollectionMeta.value] for meta in q2}
 
-        # Find output logs. Search first in __system__/log, then in log
-        logfiles = {}
-        for subdir in ('__system__/log', 'log'):
-            log_location = '{}/{}'.format(metadata.get('sys::run::output_collection', '/INVALID_PATH'), subdir)
-            if fs_irods(session=session).folderexists(log_location):
-                logfiles = _get_logfiles(log_location)
-                break
+    # Find output logs. Search first in __system__/log, then in log
+    logfiles = {}
+    for subdir in ('__system__/log', 'log'):
+        log_location = '{}/{}'.format(metadata.get('sys::run::output_collection', '/INVALID_PATH'), subdir)
+        if fs_irods(session=session).folderexists(log_location):
+            logfiles = _get_logfiles(log_location)
+            break
     return render_template('joblogs.html', jobnaam = datafield('jobnaam', jobnaam, Datatypes.RUNSHEET), logs = logfiles)
 
 @bp.route('joblog')
@@ -385,22 +385,22 @@ def job_log():
     collection = ''
     colls = cached_iqry.qcollbymeta('sys::runsheet::id', jobnaam)
     if len(colls) == 1:
-        with irods_manager.session(current_user) as session:
-            for subdir in ('__system__/log', 'log'):
-                log_location = '{}/{}'.format(colls[0][Collection.name], subdir)
-                if fs_irods(session=session).folderexists(log_location):
-                    collection = log_location
-                    break        
+        session = UserManager().user(current_user).session()
+        for subdir in ('__system__/log', 'log'):
+            log_location = '{}/{}'.format(colls[0][Collection.name], subdir)
+            if fs_irods(session=session).folderexists(log_location):
+                collection = log_location
+                break        
     return render_template('joblog.html', jobnaam=datafield('jobnaam', jobnaam, Datatypes.RUNSHEET), collection=collection)
 
 
 def _get_logfiles(location, subdir=''):
     logs = {}
     currentdir = os.path.join(location, subdir)
-    with irods_manager.session(current_user) as session:
-        for subdir2 in fs_irods(session=session).lsdirnames(currentdir):
-            logs.update(_get_logfiles(location, subdir=os.path.join(subdir, subdir2)))
-        logs.update({ os.path.join(subdir, filename): os.path.join(currentdir, filename) for filename in fs_irods(session=session).lsfilenames(currentdir) })
+    session = UserManager().user(current_user).session()
+    for subdir2 in fs_irods(session=session).lsdirnames(currentdir):
+        logs.update(_get_logfiles(location, subdir=os.path.join(subdir, subdir2)))
+    logs.update({ os.path.join(subdir, filename): os.path.join(currentdir, filename) for filename in fs_irods(session=session).lsfilenames(currentdir) })
     return(logs)
 
 @bp.route('/_joblog')
@@ -416,27 +416,27 @@ def show_logfile():
 
     path = request.args.get('path', '', type=str)
     filename = path.split("/")[-1]
-    with irods_manager.session(current_user) as session:
-        try:
-            obj = fs_irods(session=session).getfile(path)
-        except DataObjectDoesNotExist:
-            result["msg"] = f"The {path} does not exist"
-            result["error"] = True
-            return result
+    session = UserManager().user(current_user).session()
+    try:
+        obj = fs_irods(session=session).getfile(path)
+    except DataObjectDoesNotExist:
+        result["msg"] = f"The {path} does not exist"
+        result["error"] = True
+        return result
 
-        try:
-            with obj.open('r') as f:
-                data = f.read(MAX_READ_LOG_BYTES)
-        except CAT_NO_ACCESS_PERMISSION: # if encountered the error
-            result["msg"] = f"You don't have permission to access {filename}"
-            result["error"] = True
-            return result # return the result, otherwise data is being read
+    try:
+        with obj.open('r') as f:
+            data = f.read(MAX_READ_LOG_BYTES)
+    except CAT_NO_ACCESS_PERMISSION: # if encountered the error
+        result["msg"] = f"You don't have permission to access {filename}"
+        result["error"] = True
+        return result # return the result, otherwise data is being read
 
-        if sys.getsizeof(data) >= MAX_READ_LOG_BYTES:
-            result["data"] = f"{data.decode('utf-8')}\n!!! log truncated to max {MAX_READ_LOG_BYTES} bytes !!!"
-            return result
+    if sys.getsizeof(data) >= MAX_READ_LOG_BYTES:
+        result["data"] = f"{data.decode('utf-8')}\n!!! log truncated to max {MAX_READ_LOG_BYTES} bytes !!!"
+        return result
 
-        # if everything went well
-        result["data"] = data.decode('utf-8')
+    # if everything went well
+    result["data"] = data.decode('utf-8')
 
     return result

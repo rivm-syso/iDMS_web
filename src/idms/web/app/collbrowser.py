@@ -18,7 +18,7 @@ from irods.models import Collection, CollectionMeta, DataObject, DataObjectMeta
 from irods.exception import CAT_NO_ROWS_FOUND, CAT_NO_ACCESS_PERMISSION
 from irods.column import Criterion
 from idms.web.app.utils.datafield import AVU2data, datafield, Datatypes
-from idms.common.irods.irods_sessions import irods_manager
+from idms.common.irods.sessions import UserManager
 from graphviz import Digraph
 from urllib.parse import urlparse
 from idms.common.filesys.fs_irods import fs_irods
@@ -242,40 +242,40 @@ def coll_meta():
     else:
         edit_allowed = False
 
-    with irods_manager.session(current_user) as irods_session:
-        namespaces = get_all_namespaces(irods_session, path)
-        structured, unstructured = get_all_metadata_as_json(irods_session, path)
+    irods_session = UserManager().user(current_user).session()
+    namespaces = get_all_namespaces(irods_session, path)
+    structured, unstructured = get_all_metadata_as_json(irods_session, path)
 
-        # Check if user activated displaying of sys:: metadata
-        filtered_unstructured = unstructured
-        if current_user.settings.get('sysmeta', 'true') == "false" :
-            filtered_unstructured = [avu for avu in unstructured if not avu['a'].startswith('sys::')]
+    # Check if user activated displaying of sys:: metadata
+    filtered_unstructured = unstructured
+    if current_user.settings.get('sysmeta', 'true') == "false" :
+        filtered_unstructured = [avu for avu in unstructured if not avu['a'].startswith('sys::')]
 
-        # filter namespaces from unstructured data, to prevent duplicate displaying
-        filtered_unstructured = [avu for avu in filtered_unstructured if not avu['a'].startswith('user::namespace')]
+    # filter namespaces from unstructured data, to prevent duplicate displaying
+    filtered_unstructured = [avu for avu in filtered_unstructured if not avu['a'].startswith('user::namespace')]
 
-        #now add the unstructured metadata
-        #These are the filtered, unstructured AVUs 
-        filtered_unstructured_coll_avu = [AVU2data(avu['a'], avu['v'], avu['u']) for avu in filtered_unstructured]
+    #now add the unstructured metadata
+    #These are the filtered, unstructured AVUs 
+    filtered_unstructured_coll_avu = [AVU2data(avu['a'], avu['v'], avu['u']) for avu in filtered_unstructured]
 
-        structured["_unstructured"] = structure_unstructured_avus(filtered_unstructured_coll_avu, '::')
+    structured["_unstructured"] = structure_unstructured_avus(filtered_unstructured_coll_avu, '::')
 
-        #structured is one dict with namespaces as keys
-        #TODO: IDEA: maybe cut the intended use from the displayname? project instead of PROJECT_project?
-        #TODO: unstructured avus can contain multiples! Consider using a multi-dict or show as list?
-        json_data_display_for_coll = {format_schema_name(namespace): metadata for namespace, metadata in structured.items()}
+    #structured is one dict with namespaces as keys
+    #TODO: IDEA: maybe cut the intended use from the displayname? project instead of PROJECT_project?
+    #TODO: unstructured avus can contain multiples! Consider using a multi-dict or show as list?
+    json_data_display_for_coll = {format_schema_name(namespace): metadata for namespace, metadata in structured.items()}
 
-        # add _namespace_details to namespace (displayed first because of _)
-        for ns in namespaces:  
-            if not structured[ns.identifier]:
-                continue
-            structured[ns.identifier]['_namespace_details'] = {k: v for k, v in asdict(ns).items() if v} 
-        
-        # For the display RAW-METADATA we still want to get all_AVUs
-        query = cached_iqry.qcollmeta(path)
-        raw_coll_avu = [AVU2data(m[CollectionMeta.name], m[CollectionMeta.value], m[CollectionMeta.units]) for m in query
-                        if current_user.settings.get('sysmeta', 'true') == "true" 
-                        or not m[CollectionMeta.name].startswith('sys::')]
+    # add _namespace_details to namespace (displayed first because of _)
+    for ns in namespaces:  
+        if not structured[ns.identifier]:
+            continue
+        structured[ns.identifier]['_namespace_details'] = {k: v for k, v in asdict(ns).items() if v} 
+    
+    # For the display RAW-METADATA we still want to get all_AVUs
+    query = cached_iqry.qcollmeta(path)
+    raw_coll_avu = [AVU2data(m[CollectionMeta.name], m[CollectionMeta.value], m[CollectionMeta.units]) for m in query
+                    if current_user.settings.get('sysmeta', 'true') == "true" 
+                    or not m[CollectionMeta.name].startswith('sys::')]
             
 # TODO: object metadata can also be structured!
 
@@ -425,7 +425,7 @@ def setoverride():
     return { 'value': value , 'result': 'DONE'}, 200
 
 def session_factory():
-    return irods_manager.session(current_user)
+    return UserManager().user(current_user).session()
 
 def tiers():
     return irods_objects.Tierlist(session_factory, 'default')
@@ -620,7 +620,7 @@ def generate_external_url(dataset_id, ticket):
     Returns:
         str: External data URL
     """
-    base = current_user.irods_env.get('external_url', '')
+    base = current_user.web_env.get('external_url', '')
     url = f'{base}/{dataset_id}-{ticket}'
     return url
 
@@ -660,7 +660,7 @@ def coll_actions():
 def sharetable():
     collection = request.args.get('collection')
     coll_id = cached_iqry.qcollproperty(collection, 'id')
-    shares, status = rest_call('GET', f'collections/{ coll_id }/shares', prefix='/external', user=current_user.username, passwd=current_user.password)
+    shares, status = rest_call('GET', f'collections/{ coll_id }/shares', prefix='/external', user=current_user.username, passwd=current_user.native_password)
     if status != 200:
         return {}
     # User-friendly endtime formatting:
@@ -682,7 +682,7 @@ def actions_newshare():
             requestdata['endtime'] = int(time.mktime(datetime.strptime(formdata['enddate'], '%d/%m/%Y').timetuple()))
         except:
             return {'result': 'Invalid time value'}
-    data, result = rest_call('POST', f'collections/{coll_id}/shares', prefix='/external', data=requestdata, user=current_user.username, passwd=current_user.password)
+    data, result = rest_call('POST', f'collections/{coll_id}/shares', prefix='/external', data=requestdata, user=current_user.username, passwd=current_user.native_password)
     data['result'] = result
     data['url'] = generate_external_url(data.get('dataset_id', ''), data.get('string', ''))
     return data
@@ -692,7 +692,7 @@ def actions_deleteshare():
     data = request.form.to_dict()
     collection_id = data.get('collection_id')
     ticket_id = data.get('ticket_id')
-    data, result = rest_call('DELETE', f'collections/{collection_id}/shares/{ticket_id}', prefix='/external', user=current_user.username, passwd=current_user.password)
+    data, result = rest_call('DELETE', f'collections/{collection_id}/shares/{ticket_id}', prefix='/external', user=current_user.username, passwd=current_user.native_password)
     return data, result
 
 @bp.route('shared')
@@ -701,7 +701,7 @@ def shared_collections():
 
 @bp.route('_shared_colls')
 def shared_collections_table():
-    colls, result = rest_call('GET', 'collections', prefix='/external', user=current_user.username, passwd=current_user.password)
+    colls, result = rest_call('GET', 'collections', prefix='/external', user=current_user.username, passwd=current_user.native_password)
     data = [ {'collection': datafield('collection', r.get('path'), Datatypes.IRODS_COLLECTION).htmlstring} for r in colls ]
     columns = [
         { "field": "collection", "title": "Collection", "sortable": True }
@@ -802,74 +802,74 @@ def _collcontents(path, offset, limit, filterstr, key, order):
         qc_filters.append(Criterion('like', CollectionMeta.value, f'%{display_field_filter}%'))
 
 # Get item counts
-    with irods_manager.session(current_user) as irods_session:
-        qc_count = irods_session.query(Collection.id)
+    irods_session = UserManager().user(current_user).session()
+    qc_count = irods_session.query(Collection.id)
+    for qc_filter in qc_filters:
+        qc_count = qc_count.filter(qc_filter)
+    coll_count = next(qc_count.count(Collection.id).get_results())[Collection.id]
+
+    qd_count = irods_session.query(DataObject.id)
+    for qd_filter in qd_filters:
+        qd_count = qd_count.filter(qd_filter)
+    data_count = len(list(qd_count))
+
+# Determine offset and limits
+    min_coll = min(offset, coll_count)
+    max_coll = min(offset + limit, coll_count)
+    min_data = min(max(offset - coll_count, 0), data_count)
+    max_data = min(max(offset + limit - coll_count, 0), data_count)
+
+    results = {'total': coll_count + data_count , 'rows': []}
+
+# Query for collection subcollections
+    if min_coll < max_coll:
+        q1 = irods_session.query(Collection)
         for qc_filter in qc_filters:
-            qc_count = qc_count.filter(qc_filter)
-        coll_count = next(qc_count.count(Collection.id).get_results())[Collection.id]
+            q1 = q1.filter(qc_filter)
+        q1 = q1.order_by(c_sortkey, order=sort_order).offset(offset).limit(limit)
+        try:
+            colls = q1.execute()
+            for coll in colls:
+                objdict = {
+                    'displayname': datafield('irods_collection', coll[Collection.name], Datatypes.IRODS_COLLECTION).collentry,
+                    'path': coll[Collection.name],
+                    'object': 'collection',
+                    'size': 'DIR',
+                    'create_time': datafield('create_time', coll[Collection.create_time], Datatypes.TIMESTAMP).htmlstring,
+                    'owner_name': coll[Collection.owner_name]
+                }
+                objdict['type'] = cached_iqry.qcollmetaval(coll[Collection.name], 'sys::data::type', default='')
+                objdict['state'] = cached_iqry.qcollmetaval(coll[Collection.name], 'sys::data::state', default='')
+                if objdict['state'] != 'valid':
+                    objdict['tableclass'] = LAYOUT.get(objdict['state'], DEFAULT_SHAPE)['tableclass']
+                else:
+                    objdict['tableclass'] = LAYOUT.get(objdict['type'], DEFAULT_SHAPE)['tableclass']
+                objdict['display_field'] = cached_iqry.qcollmetaval(coll[Collection.name], display_field, default='')
+                results['rows'].append(objdict)
+        except CAT_NO_ROWS_FOUND:
+            pass
 
-        qd_count = irods_session.query(DataObject.id)
+# Query irods for dataobjects
+    if min_data < max_data:
+        qd = irods_session.query(DataObject.name, DataObject.create_time, DataObject.size, DataObject.owner_name)
         for qd_filter in qd_filters:
-            qd_count = qd_count.filter(qd_filter)
-        data_count = len(list(qd_count))
-
-    # Determine offset and limits
-        min_coll = min(offset, coll_count)
-        max_coll = min(offset + limit, coll_count)
-        min_data = min(max(offset - coll_count, 0), data_count)
-        max_data = min(max(offset + limit - coll_count, 0), data_count)
-
-        results = {'total': coll_count + data_count , 'rows': []}
-
-    # Query for collection subcollections
-        if min_coll < max_coll:
-            q1 = irods_session.query(Collection)
-            for qc_filter in qc_filters:
-                q1 = q1.filter(qc_filter)
-            q1 = q1.order_by(c_sortkey, order=sort_order).offset(offset).limit(limit)
-            try:
-                colls = q1.execute()
-                for coll in colls:
-                    objdict = {
-                        'displayname': datafield('irods_collection', coll[Collection.name], Datatypes.IRODS_COLLECTION).collentry,
-                        'path': coll[Collection.name],
-                        'object': 'collection',
-                        'size': 'DIR',
-                        'create_time': datafield('create_time', coll[Collection.create_time], Datatypes.TIMESTAMP).htmlstring,
-                        'owner_name': coll[Collection.owner_name]
-                    }
-                    objdict['type'] = cached_iqry.qcollmetaval(coll[Collection.name], 'sys::data::type', default='')
-                    objdict['state'] = cached_iqry.qcollmetaval(coll[Collection.name], 'sys::data::state', default='')
-                    if objdict['state'] != 'valid':
-                        objdict['tableclass'] = LAYOUT.get(objdict['state'], DEFAULT_SHAPE)['tableclass']
-                    else:
-                        objdict['tableclass'] = LAYOUT.get(objdict['type'], DEFAULT_SHAPE)['tableclass']
-                    objdict['display_field'] = cached_iqry.qcollmetaval(coll[Collection.name], display_field, default='')
-                    results['rows'].append(objdict)
-            except CAT_NO_ROWS_FOUND:
-                pass
-
-    # Query irods for dataobjects
-        if min_data < max_data:
-            qd = irods_session.query(DataObject.name, DataObject.create_time, DataObject.size, DataObject.owner_name)
-            for qd_filter in qd_filters:
-                qd = qd.filter(qd_filter)
-            qd = qd.min(DataObject.create_time)
-            qd = qd.order_by(d_sortkey, order=sort_order).offset(min_data).limit(max_data - min_data)
-            try:
-                dataobjects = qd.execute()
-                for do in dataobjects:
-                    objdict = {
-                        'displayname': do[DataObject.name],
-                        'path': os.path.join(path, do[DataObject.name]),
-                        'object': 'dataobject',
-                        'size': do[DataObject.size],
-                        'create_time': datafield('create_time', do[DataObject.create_time], Datatypes.TIMESTAMP).htmlstring,
-                        'owner_name': do[DataObject.owner_name]
-                    }
-                    results['rows'].append(objdict)
-            except CAT_NO_ROWS_FOUND:
-                pass
+            qd = qd.filter(qd_filter)
+        qd = qd.min(DataObject.create_time)
+        qd = qd.order_by(d_sortkey, order=sort_order).offset(min_data).limit(max_data - min_data)
+        try:
+            dataobjects = qd.execute()
+            for do in dataobjects:
+                objdict = {
+                    'displayname': do[DataObject.name],
+                    'path': os.path.join(path, do[DataObject.name]),
+                    'object': 'dataobject',
+                    'size': do[DataObject.size],
+                    'create_time': datafield('create_time', do[DataObject.create_time], Datatypes.TIMESTAMP).htmlstring,
+                    'owner_name': do[DataObject.owner_name]
+                }
+                results['rows'].append(objdict)
+        except CAT_NO_ROWS_FOUND:
+            pass
     return jsonify(results)
 
 # helper functions used for labeling, and layout
@@ -1749,15 +1749,15 @@ def _generate_graph_dataobj(coll, dataobj, maxlevels, provenance_labels, include
 @cache.memoize(timeout=300, make_name=dep_zone)
 def subitems(path):
     count = 0
-    with irods_manager.session(current_user) as session:
-        query = session.query(Collection.id).filter(
-            Criterion('=', Collection.parent_name, path)).count(Collection.id)
-        try:
-            for a in query:
-                count = a[Collection.id]
-        except:
-            count = 0
-        return count
+    session = UserManager().user(current_user).session()
+    query = session.query(Collection.id).filter(
+        Criterion('=', Collection.parent_name, path)).count(Collection.id)
+    try:
+        for a in query:
+            count = a[Collection.id]
+    except:
+        count = 0
+    return count
 
 @cache.memoize(timeout=60, make_name=dep_zone)
 def add_items(path, level, active):
@@ -2005,11 +2005,11 @@ def upload_file():
         f = request.files['file']
         # Generate irods file object
         iObjName = requestdata['collection'] + '/' + f.filename
-        with irods_manager.session(current_user) as session:
-            iObj = fs_irods(session=session).open(iObjName, 'w')
-            f.save(iObj)
-            iObj.close()
-            contents_changed()
+        session = UserManager().user(current_user).session()
+        iObj = fs_irods(session=session).open(iObjName, 'w')
+        f.save(iObj)
+        iObj.close()
+        contents_changed()
     return redirect(url_for('collbrowser.collbrowser') + '?path=' + requestdata['collection'])
 
 @bp.route('_deletefile', methods=['POST'])
@@ -2017,8 +2017,8 @@ def delete_file():
     requestdata = request.form.to_dict()
     if 'path' in requestdata:
         path = requestdata['path']
-        with irods_manager.session(current_user) as session:
-            fs_irods(session=session).deletefile(path)
+        session = UserManager().user(current_user).session()
+        fs_irods(session=session).deletefile(path)
         contents_changed()
     return '', 201
 
@@ -2137,57 +2137,57 @@ CSS_NAME_TO_COLUMN = {
 }
 
 def search_result_query(object_type, filter_dict, search_dict):
-    with irods_manager.session(current_user) as irods_session:
-        query = irods_session.query(*OBJECT_TYPES.get(object_type, (Collection, )))
+    irods_session = UserManager().user(current_user).session()
+    query = irods_session.query(*OBJECT_TYPES.get(object_type, (Collection, )))
 
-        # initial search
-        SEARCH_PATTERN = '%{}%'
-        SEARCH_OPTION = 'like'
-        if search_dict["useExactMatch"] == 'True':
-            SEARCH_PATTERN = '{}'
-            SEARCH_OPTION = '='
+    # initial search
+    SEARCH_PATTERN = '%{}%'
+    SEARCH_OPTION = 'like'
+    if search_dict["useExactMatch"] == 'True':
+        SEARCH_PATTERN = '{}'
+        SEARCH_OPTION = '='
 
-        SEARCH_IN_OPTIONS = {
-            "collection_metadata": CollectionMeta.value,
-            "collection_name": Collection.name,
-            "dataobject_metadata": DataObjectMeta.value,
-            "object_name": DataObject.name,
-        }
-        SEARCH_IN_DEFAULT = Collection.name
+    SEARCH_IN_OPTIONS = {
+        "collection_metadata": CollectionMeta.value,
+        "collection_name": Collection.name,
+        "dataobject_metadata": DataObjectMeta.value,
+        "object_name": DataObject.name,
+    }
+    SEARCH_IN_DEFAULT = Collection.name
 
-        if search_dict["searchtext"]:
-            search_in_type = search_dict.get("searchIn")
-            if search_in_type == "collection_metadata":
-                # To reliably search for metadata values in all metadata fields, iRODS still needs the field to be 'specified'.
-                query = query.filter(Criterion(
-                    "like",
-                    CollectionMeta.name,
-                    "%")
-                )
-            if search_in_type == "dataobject_metadata":
-                # To reliably search for metadata values in all metadata fields, iRODS still needs the field to be 'specified'.
-                query = query.filter(Criterion(
-                    "like",
-                    DataObjectMeta.name,
-                    "%")
-                )
+    if search_dict["searchtext"]:
+        search_in_type = search_dict.get("searchIn")
+        if search_in_type == "collection_metadata":
+            # To reliably search for metadata values in all metadata fields, iRODS still needs the field to be 'specified'.
             query = query.filter(Criterion(
-                SEARCH_OPTION,
-                SEARCH_IN_OPTIONS.get(search_in_type, SEARCH_IN_DEFAULT),
-                SEARCH_PATTERN.format(search_dict["searchtext"])
-            ))
+                "like",
+                CollectionMeta.name,
+                "%")
+            )
+        if search_in_type == "dataobject_metadata":
+            # To reliably search for metadata values in all metadata fields, iRODS still needs the field to be 'specified'.
+            query = query.filter(Criterion(
+                "like",
+                DataObjectMeta.name,
+                "%")
+            )
+        query = query.filter(Criterion(
+            SEARCH_OPTION,
+            SEARCH_IN_OPTIONS.get(search_in_type, SEARCH_IN_DEFAULT),
+            SEARCH_PATTERN.format(search_dict["searchtext"])
+        ))
 
-        # filter by columns.
+    # filter by columns.
 
-        # Searching for datasets by checking if the collection has a sys::dataset_id metadata field.
-        if object_type == "dataset" and "sys::dataset_id" not in filter_dict:
-            filter_dict["sys::dataset_id"] = ""
+    # Searching for datasets by checking if the collection has a sys::dataset_id metadata field.
+    if object_type == "dataset" and "sys::dataset_id" not in filter_dict:
+        filter_dict["sys::dataset_id"] = ""
 
-        for name, value in filter_dict.items():
-            if "meta_name" in COLUMNS[name]:
-                query = query.filter(CollectionMeta.name == COLUMNS[name]["meta_name"]).filter(Criterion( "like", CollectionMeta.value, '%{}%'.format(value)))
-                continue
-            query = query.filter(Criterion( "like", COLUMNS[name]["irods_object"], '%{}%'.format(value)))
+    for name, value in filter_dict.items():
+        if "meta_name" in COLUMNS[name]:
+            query = query.filter(CollectionMeta.name == COLUMNS[name]["meta_name"]).filter(Criterion( "like", CollectionMeta.value, '%{}%'.format(value)))
+            continue
+        query = query.filter(Criterion( "like", COLUMNS[name]["irods_object"], '%{}%'.format(value)))
     return query
 
 def search_result_count(object_type, filter_dict, search_dict, searchId):
@@ -2334,81 +2334,81 @@ def search_result_old():
         SEARCH_PATTERN = '{}'
         SEARCH_OPTION = '='
 
-    with irods_manager.session(current_user) as irods_session:
-        data = list()
+    irods_session = UserManager().user(current_user).session()
+    data = list()
 
-        if useSearchDatasetNames:
-            #search for datasets
-            query = irods_session.query(Collection.name).filter(
-                Criterion( '=', CollectionMeta.name, ATTR_DATASETID ) ).filter(
-                #EVEN IN AN EXACT SEARCH WE NEED TO DO A LIKE SEARCH ON A PATTERN, BECAUSE
-                #THE ACTUAL COLLECTION_NAME CONTAINS THE COMPLETE PATH, INCL. PARENT COLLECTION!
-                Criterion( 'like', Collection.name, ('%'+SEARCH_PATTERN).format(searchtext) )
-            )
-            for coll in query:
-                basename = os.path.basename(coll[Collection.name])
-                if useExactMatch:
-                    if searchtext != basename:
-                        continue
-                else:
-                    #this would happen by searching part of the parent path, e.g. 'minion'
-                    if searchtext not in basename:
-                        continue
-                data.append( { 'collection': datafield('collection', coll[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring ,
-                            'dataobject': '',
-                            'metaattribute': '',
-                            'metavalue':'' } )
+    if useSearchDatasetNames:
+        #search for datasets
+        query = irods_session.query(Collection.name).filter(
+            Criterion( '=', CollectionMeta.name, ATTR_DATASETID ) ).filter(
+            #EVEN IN AN EXACT SEARCH WE NEED TO DO A LIKE SEARCH ON A PATTERN, BECAUSE
+            #THE ACTUAL COLLECTION_NAME CONTAINS THE COMPLETE PATH, INCL. PARENT COLLECTION!
+            Criterion( 'like', Collection.name, ('%'+SEARCH_PATTERN).format(searchtext) )
+        )
+        for coll in query:
+            basename = os.path.basename(coll[Collection.name])
+            if useExactMatch:
+                if searchtext != basename:
+                    continue
+            else:
+                #this would happen by searching part of the parent path, e.g. 'minion'
+                if searchtext not in basename:
+                    continue
+            data.append( { 'collection': datafield('collection', coll[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring ,
+                        'dataobject': '',
+                        'metaattribute': '',
+                        'metavalue':'' } )
 
-        if useSearchObjectNames:
-            #search for data objects
-            query = irods_session.query(Collection.name, DataObject.name).filter(
-                Criterion( SEARCH_OPTION, DataObject.name, SEARCH_PATTERN.format(searchtext) )
-            )
-            for obj in query:
-                data.append( { 'collection': datafield('collection', obj[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring ,
-                            'dataobject': obj[DataObject.name],
-                            'metaattribute': '',
-                            'metavalue':'' } )
+    if useSearchObjectNames:
+        #search for data objects
+        query = irods_session.query(Collection.name, DataObject.name).filter(
+            Criterion( SEARCH_OPTION, DataObject.name, SEARCH_PATTERN.format(searchtext) )
+        )
+        for obj in query:
+            data.append( { 'collection': datafield('collection', obj[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring ,
+                        'dataobject': obj[DataObject.name],
+                        'metaattribute': '',
+                        'metavalue':'' } )
 
-        if useSearchMeta:
-            query = irods_session.query(Collection.name, CollectionMeta.name, CollectionMeta.value).filter(
-                Criterion( SEARCH_OPTION, CollectionMeta.value, SEARCH_PATTERN.format(searchtext) )
-            )
-            for coll in query:
-                data.append({ 'collection':  datafield('collection', coll[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring ,
-                            'dataobject': '',
-                            'metaattribute': coll[CollectionMeta.name],
-                            'metavalue': coll[CollectionMeta.value] })
+    if useSearchMeta:
+        query = irods_session.query(Collection.name, CollectionMeta.name, CollectionMeta.value).filter(
+            Criterion( SEARCH_OPTION, CollectionMeta.value, SEARCH_PATTERN.format(searchtext) )
+        )
+        for coll in query:
+            data.append({ 'collection':  datafield('collection', coll[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring ,
+                        'dataobject': '',
+                        'metaattribute': coll[CollectionMeta.name],
+                        'metavalue': coll[CollectionMeta.value] })
 
-            #iquest "SELECT COLL_NAME, DATA_NAME, META_DATA_ATTR_NAME, META_DATA_ATTR_VALUE where META_DATA_ATTR_VALUE like 'a55f0cd5-79cf-4b27-91e8-ce10f055e817'"
-            query = irods_session.query(Collection.name, DataObject.name, DataObjectMeta.name, DataObjectMeta.value, DataObjectMeta.units).filter(
-                    Criterion( SEARCH_OPTION, DataObjectMeta.value, SEARCH_PATTERN.format(searchtext)) )
-            for obj in query:
-                data.append({ 'collection':  datafield('collection', obj[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring ,
-                            'dataobject': obj[DataObject.name],
-                            'metaattribute': obj[DataObjectMeta.name],
-                            'metavalue': obj[DataObjectMeta.value]})
+        #iquest "SELECT COLL_NAME, DATA_NAME, META_DATA_ATTR_NAME, META_DATA_ATTR_VALUE where META_DATA_ATTR_VALUE like 'a55f0cd5-79cf-4b27-91e8-ce10f055e817'"
+        query = irods_session.query(Collection.name, DataObject.name, DataObjectMeta.name, DataObjectMeta.value, DataObjectMeta.units).filter(
+                Criterion( SEARCH_OPTION, DataObjectMeta.value, SEARCH_PATTERN.format(searchtext)) )
+        for obj in query:
+            data.append({ 'collection':  datafield('collection', obj[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring ,
+                        'dataobject': obj[DataObject.name],
+                        'metaattribute': obj[DataObjectMeta.name],
+                        'metavalue': obj[DataObjectMeta.value]})
 
 
-        data2 = sorted(data, key = lambda e: (e['collection'], e['dataobject'], e['metaattribute'] ) )
-        columns = [ { "field": "collection",    "title": "Collection", "sortable": True },
-                    { "field": "dataobject",    "title": "File", "sortable": True  },
-                    { "field": "metaattribute", "title": "Attr", "sortable": True  },
-                    { "field": "metavalue",     "title": "Value", "sortable": True  } ]
-        searchResultsData = {
-                        'id': 'searchResult',
-                        'columnsJSON': json.dumps(columns),
-                        'dataJSON': json.dumps(data2)
-        }
-        content = { 'searchResults': render_template('bootstraptable.html', data=searchResultsData), 'searchId': searchid }
+    data2 = sorted(data, key = lambda e: (e['collection'], e['dataobject'], e['metaattribute'] ) )
+    columns = [ { "field": "collection",    "title": "Collection", "sortable": True },
+                { "field": "dataobject",    "title": "File", "sortable": True  },
+                { "field": "metaattribute", "title": "Attr", "sortable": True  },
+                { "field": "metavalue",     "title": "Value", "sortable": True  } ]
+    searchResultsData = {
+                    'id': 'searchResult',
+                    'columnsJSON': json.dumps(columns),
+                    'dataJSON': json.dumps(data2)
+    }
+    content = { 'searchResults': render_template('bootstraptable.html', data=searchResultsData), 'searchId': searchid }
     return content
 
 @bp.route('_mydatasets')
 def mydatasets():
-    with irods_manager.session(current_user) as session:
-        q = session.query(Collection.name).filter(
-            Criterion('=', Collection.owner_name, current_user.username)).filter(
-            Criterion('=', CollectionMeta.name, ATTR_DATASETID)
-            )
-        result = [{ 'collection': datafield('collection', r[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring } for r in q]
+    session = UserManager().user(current_user).session()
+    q = session.query(Collection.name).filter(
+        Criterion('=', Collection.owner_name, current_user.username)).filter(
+        Criterion('=', CollectionMeta.name, ATTR_DATASETID)
+        )
+    result = [{ 'collection': datafield('collection', r[Collection.name], Datatypes.IRODS_COLLECTION).htmlstring } for r in q]
     return jsonify(result)
