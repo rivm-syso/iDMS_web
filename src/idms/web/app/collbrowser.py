@@ -68,7 +68,8 @@ from idms.common.constants.attribute_names import (
     ATTR_PROCESSREQUEST_PROCESSGROUPID,
     ATTR_PROCESSREQUEST_PROCESSID,
     ATTR_RESOURCE_ONLINE,
-    ATTR_USER_DATA_STATE
+    ATTR_USER_DATA_STATE,
+    TYPE_PENDING
 )
 from copy import deepcopy
 
@@ -1420,6 +1421,8 @@ def _generate_graph_coll(coll, maxlevels, graph_simplify, show_upstream, show_do
         if node_type in ('done'):
             node_type = collmeta.get('sys::data::type', node_type)
             node_type = collmeta.get('user::data::type', node_type)
+        if collmeta.get('sys::data::state') == TYPE_PENDING:
+            node_type = 'pending'
 
         color = DEFAULT_COLOR
         penwidth = DEFAULT_PENWIDTH
